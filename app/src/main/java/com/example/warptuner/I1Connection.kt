@@ -26,7 +26,7 @@ internal suspend fun MainViewModel.connectUsingI1(text: String) {
             return
         }
         val alternative = (if (tuned) null else repository.read(account))?.let { value ->
-            runCatching { profileWithI1(text, value) }.getOrNull()
+            runCatching { I1Provider.Dynamic(listOf(value)).apply(text, seed = 0) }.getOrNull()
         }?.takeIf { it != text && validateConfig(it) == null }
         WatchdogService.stop(ctx)
         setOperationProgress(0.1f)
