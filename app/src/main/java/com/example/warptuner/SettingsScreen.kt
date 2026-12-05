@@ -46,8 +46,12 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         OutlinedTextField(value = tpl, onValueChange = { tpl = it }, enabled = !busy, minLines = 5, modifier = Modifier.fillMaxWidth())
         ActionButton(enabled = !busy, onClick = {
             showRegistrationNotice = false
-            store.template = tpl
-            msg = "Шаблон сохранён."
+            msg = try {
+                store.template = tpl
+                "Шаблон сохранён."
+            } catch (_: SecretStorageException) {
+                "Не удалось сохранить шаблон в защищённом хранилище."
+            }
         }) { Text("Сохранить") }
         Row {
             TextButton(enabled = !busy, onClick = { tpl = DEFAULT_TEMPLATE }) { Text("Сбросить") }

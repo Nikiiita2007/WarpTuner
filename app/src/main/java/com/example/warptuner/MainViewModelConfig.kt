@@ -10,7 +10,11 @@ internal fun MainViewModel.applyConfigSettings(template: String, endpoint: Strin
     val token = tunnelOperationCoordinator.tryAcquire()
         ?: return "Дождитесь завершения текущей операции."
     try {
-        store.saveConfigSettings(template, endpoint.trim())
+        try {
+            store.saveConfigSettings(template, endpoint.trim())
+        } catch (_: SecretStorageException) {
+            return "Не удалось сохранить настройки в защищённом хранилище."
+        }
         if (store.account.isBlank()) return "Настройки сохранены. Для их применения нужен WARP-аккаунт."
         val config = rebuildConfig(store)
             ?: return "Настройки сохранены. Не удалось собрать конфиг. Проверьте шаблон и endpoint."

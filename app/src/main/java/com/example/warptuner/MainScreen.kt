@@ -64,7 +64,9 @@ fun MainScreen(vm: MainViewModel) {
     var showLog by remember { mutableStateOf(false) }
     val running = ui.running
     val busy = running || state.operation != null || pending != null
-    val best = ui.outcome?.ranked?.firstOrNull()
+    val best = remember(ui.outcome, state.cfg) {
+        ui.outcome?.ranked?.firstOrNull { it.matchesProfile(state.cfg) }
+    }
     val baseline = ui.outcome?.baseline
     val cfg = state.cfg
     val animatedProgress by animateFloatAsState(

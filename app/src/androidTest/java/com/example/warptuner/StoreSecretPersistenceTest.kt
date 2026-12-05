@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -23,6 +25,26 @@ class StoreSecretPersistenceTest {
             assertEquals(existing, preferences.getString("cfg", null))
         } finally {
             preferences.edit().putString("cfg", original).commit()
+        }
+    }
+
+    @Test
+    fun legacyTemplateMigratesAndFailedSavePreservesBothSettings() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("warptuner", Context.MODE_PRIVATE)
+        val template = prefs.getString("tpl", null)
+        val endpoint = prefs.getString("endpoint", null)
+        try {
+            prefs.edit().putString("tpl", "Jc = 4").putString("endpoint", "example.test:2408").commit()
+            assertEquals("Jc = 4", Store(context).template)
+            val stored = prefs.getString("tpl", "").orEmpty()
+            assertTrue(SecretCodec.isEncrypted(stored))
+            val failing = Store(context, SecretCodec { error("Unavailable") })
+            assertThrows(SecretStorageException::class.java) { failing.saveConfigSettings("Jc = 5", "") }
+            assertEquals(stored, prefs.getString("tpl", null))
+            assertEquals("example.test:2408", prefs.getString("endpoint", null))
+        } finally {
+            prefs.edit().putString("tpl", template).putString("endpoint", endpoint).commit()
         }
     }
 }

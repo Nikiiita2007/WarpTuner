@@ -37,7 +37,7 @@ internal class I1FallbackRepository(ctx: Context) {
         val changed = selected != original
         require(!changed || account.isNotBlank())
         val config = if (changed) encrypted(selected) else null
-        val template = if (changed) extractTemplate(selected) else null
+        val template = if (changed) encrypted(extractTemplate(selected)) else null
         check(store.account == account && store.cfg.trim() == original.trim()) { "Profile changed" }
         prefs.edit().apply {
             putString("active_cfg", active)

@@ -18,8 +18,14 @@ internal suspend fun MainViewModel.connectUsingI1(text: String) {
     try {
         val account = store.account
         val original = store.cfg
-        check(text.trim() == original.trim()) { "Profile changed" }
-        val alternative = repository.read(account)?.let { value ->
+        val tuned = text.trim() != original.trim()
+        if (tuned && TuneState.ui.value.outcome?.ranked?.any {
+                it.config == text && it.matchesProfile(original)
+            } != true) {
+            notify("Профиль изменился. Повторите подбор для текущего конфига.")
+            return
+        }
+        val alternative = (if (tuned) null else repository.read(account))?.let { value ->
             runCatching { profileWithI1(text, value) }.getOrNull()
         }?.takeIf { it != text && validateConfig(it) == null }
         WatchdogService.stop(ctx)
@@ -63,13 +69,18 @@ internal suspend fun MainViewModel.connectUsingI1(text: String) {
                 setOperationProgress(0.1f)
                 notify("Пробую запасной вариант I1…")
             },
-            remember = { chosen -> repository.remember(store, account, text, chosen) },
+            remember = { chosen ->
+                if (tuned) {
+                    check(store.cfg == original && store.account == account)
+                    store.activeCfg = chosen
+                } else repository.remember(store, account, original, chosen)
+            },
         )
         if (selected == null) {
             notify("Связь через WARP не подтверждена. Проверка могла не получить ответ. Тестовый туннель отключён; сохранённый профиль не изменён.")
         } else {
             setOperationProgress(1f)
-            setCfg(selected)
+            if (!tuned) setCfg(selected)
             notify(if (selected != text) "Подключено через запасной I1. Рабочий вариант сохранён."
                 else "Подключено: проверка подтвердила WARP.")
             if (state.value.watchOn) WatchdogService.start(ctx)

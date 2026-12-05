@@ -166,7 +166,9 @@ class WatchdogService : Service() {
 
     private suspend fun recover(store: Store): Int? {
         val active = store.activeCfg
-        val ranked = outcomeFromJson(store.lastOutcome)?.ranked?.map { it.config }.orEmpty()
+        val base = store.cfg
+        val ranked = outcomeFromJson(store.lastOutcome)?.ranked
+            ?.filter { it.matchesProfile(base) }?.map { it.config }.orEmpty()
         val list = (listOf(active) + ranked).filter { it.isNotBlank() }.distinct().take(MAX_CANDIDATES)
         for ((i, cfg) in list.withIndex()) {
             val number = if (cfg == active) 0 else i + if (active.isBlank()) 1 else 0

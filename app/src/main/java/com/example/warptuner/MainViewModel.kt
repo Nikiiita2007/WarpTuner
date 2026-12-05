@@ -67,8 +67,8 @@ class MainViewModel internal constructor(
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
     init {
-        if (TuneState.ui.value.outcome == null && store.lastOutcome.isNotBlank()) {
-            outcomeFromJson(store.lastOutcome)?.let { o ->
+        if (TuneState.ui.value.outcome == null) {
+            store.lastOutcome.takeIf { it.isNotBlank() }?.let(::outcomeFromJson)?.let { o ->
                 TuneState.update { it.copy(outcome = o, status = "Последний результат") }
             }
         }
