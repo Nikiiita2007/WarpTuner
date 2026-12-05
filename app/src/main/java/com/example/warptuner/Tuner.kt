@@ -64,16 +64,19 @@ object Prober {
         c.connectTimeout = 3000
         c.readTimeout = 3000
         return try {
-            val body = c.inputStream.bufferedReader().readText()
-            body.contains("warp=on") || body.contains("warp=plus")
+            c.useCaches = false
+            c.instanceFollowRedirects = false
+            c.responseCode == 200 && c.inputStream.bufferedReader().use { reader ->
+                reader.readBounded(16_384).lineSequence().any { it == "warp=on" || it == "warp=plus" }
+            }
         } finally {
             c.disconnect()
         }
     }
 
     suspend fun waitReady(maxMs: Long): Boolean {
-        val end = System.currentTimeMillis() + maxMs
-        while (System.currentTimeMillis() < end) {
+        val started = System.nanoTime()
+        while ((System.nanoTime() - started) / 1_000_000 < maxMs) {
             try {
                 if (traceWarp()) return true
             } catch (_: Exception) {
@@ -88,9 +91,11 @@ object Prober {
         c.connectTimeout = 6000
         c.readTimeout = 6000
         c.instanceFollowRedirects = false
-        c.responseCode
-        c.disconnect()
-        true
+        try {
+            c.responseCode in 200..399
+        } finally {
+            c.disconnect()
+        }
     } catch (_: Exception) {
         false
     }
@@ -100,19 +105,15 @@ object Prober {
             .openConnection() as HttpURLConnection
         c.connectTimeout = 6000
         c.readTimeout = 6000
-        val t = System.nanoTime()
-        var n = 0L
-        c.inputStream.use { s ->
-            val buf = ByteArray(65536)
-            while (true) {
-                val r = s.read(buf)
-                if (r < 0) break
-                n += r
-                if (System.nanoTime() - t > 5_000_000_000L) break
-            }
+        c.useCaches = false
+        c.instanceFollowRedirects = false
+        c.setRequestProperty("Accept-Encoding", "identity")
+        try {
+            if (c.responseCode == 200) c.inputStream.use { measureDownload(it, maxBytes = 10_000_000).mbps }
+            else 0.0
+        } finally {
+            c.disconnect()
         }
-        c.disconnect()
-        n * 8 / 1e6 / ((System.nanoTime() - t) / 1e9).coerceAtLeast(0.01)
     } catch (_: Exception) {
         0.0
     }
@@ -168,6 +169,9 @@ object Prober {
         TuneResult(name, p, true, rtt, loss, mbps, sites, score(true, rtt, loss, mbps, sites), cfg)
     }
 }
+internal fun TuneResult.matchesProfile(base: String): Boolean =
+    ok && config == Tuner.applyEndpoint(Tuner.applyParams(base, params), params.endpoint)
+
 private fun merge(a: TuneResult, b: TuneResult): TuneResult = a.copy(
     ok = a.ok && b.ok,
     rttMs = (a.rttMs + b.rttMs) / 2,
@@ -262,9 +266,10 @@ object Tuner {
     suspend fun tune(ctx: Context, base: String, cb: TuneCallbacks, mode: TuneMode = TuneMode.NORMAL): TuneOutcome =
         withContext(Dispatchers.IO) {
             val results = mutableListOf<TuneResult>()
-            runCatching { Engine.down(ctx) }
+            check(Engine.down(ctx) == "DOWN") { "Не удалось отключить туннель перед замером." }
+            val store = Store(ctx)
             delay(500)
-            cb.status("Измеряю скорость без VPN…")
+            cb.status("Измеряю скорость до подключения WarpTuner…")
             val raw = Prober.speed()
             val baseParams = readParams(base)
             val refParams = baseParams ?: Params(8, 55, 140)
@@ -284,7 +289,7 @@ object Tuner {
                 cb.status("Проверяю ${titleOf(name)}: Jc=${p.jc}, Jmin=${p.jmin}, Jmax=${p.jmax}$epInfo")
                 val text = applyEndpoint(applyParams(base, p), p.endpoint)
                 val r = try {
-                    Engine.up(ctx, text)
+                    Engine.up(ctx, applySplit(text, store, ctx.packageName))
                     if (!Prober.waitReady(8000)) {
                         TuneResult(
                             name,
@@ -303,11 +308,11 @@ object Tuner {
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Throwable) {
-                    TuneResult(name, p, false, 0.0, 1.0, 0.0, emptyMap(), 0.0, text, e.toString())
+                } catch (_: Exception) {
+                    TuneResult(name, p, false, 0.0, 1.0, 0.0, emptyMap(), 0.0, text, "Не удалось проверить туннель")
                 } finally {
                     withContext(NonCancellable) {
-                        runCatching { Engine.down(ctx) }
+                        check(Engine.down(ctx) == "DOWN") { "Не удалось отключить проверяемый туннель." }
                         delay(500)
                     }
                 }
@@ -352,7 +357,7 @@ object Tuner {
             cb.status("Подтверждаю лучшие результаты повторным замером…")
             val finalists = results.sortedByDescending { it.score }.take(mode.finalists)
             val confirmed = finalists.map { f -> merge(f, eval(f.params, "v-" + f.name)) }
-            val baseline = if (baseline1 != null && baseParams != null) {
+            val baseline = if (baseline1 != null) {
                 merge(baseline1, eval(baseParams, "base2"))
             } else {
                 null

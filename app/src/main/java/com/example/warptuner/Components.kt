@@ -1,6 +1,11 @@
 package com.example.warptuner
 
 import android.content.ClipboardManager
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -67,7 +72,7 @@ fun SummaryCard(best: TuneResult, base: TuneResult?, raw: Double = 0.0, note: St
             Text("Итог подбора", style = MaterialTheme.typography.titleMedium)
             Text("Лучший найденный: ${"%.1f".format(best.mbps)} Мбит/с, ${"%.0f".format(best.rttMs)} мс")
             if (raw > 0) {
-                Text("Без VPN (ваш интернет сейчас): ${"%.1f".format(raw)} Мбит/с")
+                Text("До подключения WarpTuner: ${"%.1f".format(raw)} Мбит/с")
                 Text("Лучший даёт ${"%.0f".format(best.mbps / raw * 100)}% от этой скорости.")
             }
             if (base != null) {
@@ -171,8 +176,18 @@ fun BatteryHint(store: Store) {
 fun ImportButtons(store: Store, onDone: (String) -> Unit, onMsg: (String) -> Unit) {
     val ctx = LocalContext.current
 
+    val scope = rememberCoroutineScope()
     fun handle(text: String) {
-        val err = tryImport(text, store)
+        val token = tunnelOperationCoordinator.tryAcquire()
+        if (token == null) {
+            onMsg("Дождитесь завершения текущей операции.")
+            return
+        }
+        val err = try {
+            tryImport(text, store)
+        } finally {
+            tunnelOperationCoordinator.release(token)
+        }
         if (err == null) {
             onDone(store.cfg)
             onMsg("Конфиг импортирован")
@@ -184,13 +199,21 @@ fun ImportButtons(store: Store, onDone: (String) -> Unit, onMsg: (String) -> Uni
     val fileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            val text = try {
-                ctx.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
-            } catch (e: Throwable) {
-                ""
+        if (uri != null) scope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                        it.readBounded(CONFIG_CHAR_LIMIT)
+                    } ?: throw IOException()
+                }
+                handle(text)
+            } catch (_: TextLimitExceeded) {
+                onMsg("Файл конфигурации превышает допустимый размер.")
+            } catch (_: IOException) {
+                onMsg("Не удалось прочитать файл конфигурации.")
+            } catch (_: SecurityException) {
+                onMsg("Нет доступа к выбранному файлу.")
             }
-            handle(text.take(200_000))
         }
     }
 
@@ -198,7 +221,12 @@ fun ImportButtons(store: Store, onDone: (String) -> Unit, onMsg: (String) -> Uni
         OutlinedButton(modifier = Modifier.weight(1f), onClick = {
             val clip = ctx.getSystemService(ClipboardManager::class.java).primaryClip
             val text = if (clip != null && clip.itemCount > 0) {
-                clip.getItemAt(0).coerceToText(ctx).toString()
+                val item = clip.getItemAt(0)
+                if (item.text == null && item.uri != null) {
+                    onMsg("Для импорта документа используйте кнопку «Файл».")
+                    return@OutlinedButton
+                }
+                item.text?.toString().orEmpty()
             } else {
                 ""
             }

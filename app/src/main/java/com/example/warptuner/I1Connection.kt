@@ -1,9 +1,15 @@
 package com.example.warptuner
 
 import android.app.Application
+import android.os.SystemClock
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val READY_WAIT_MS = 12000L
 
 internal suspend fun MainViewModel.connectUsingI1(text: String) {
     val ctx = getApplication<Application>()
@@ -12,21 +18,43 @@ internal suspend fun MainViewModel.connectUsingI1(text: String) {
     try {
         val account = store.account
         val original = store.cfg
-        check(text.trim() == original.trim()) { "Profile changed" }
-        val alternative = repository.read(account)?.let { value ->
-            runCatching { profileWithI1(text, value) }.getOrNull()
+        val tuned = text.trim() != original.trim()
+        if (tuned && TuneState.ui.value.outcome?.ranked?.any {
+                it.config == text && it.matchesProfile(original)
+            } != true) {
+            notify("Профиль изменился. Повторите подбор для текущего конфига.")
+            return
+        }
+        val alternative = (if (tuned) null else repository.read(account))?.let { value ->
+            runCatching { I1Provider.Dynamic(listOf(value)).apply(text, seed = 0) }.getOrNull()
         }?.takeIf { it != text && validateConfig(it) == null }
         WatchdogService.stop(ctx)
+        setOperationProgress(0.1f)
         notify("Подключаюсь…")
         val selected = connectAndRememberProfile(
             original = text,
             alternative = alternative,
             verify = { candidate ->
+                setOperationProgress(0.2f)
                 val status = withContext(Dispatchers.IO) {
                     Engine.up(ctx, applySplit(candidate, store, ctx.packageName))
                 }
+                setOperationProgress(0.5f)
                 notify("Туннель поднят ($status), проверяю связь…")
-                withContext(Dispatchers.IO) { Prober.waitReady(12000) }
+                val started = SystemClock.elapsedRealtime()
+                val ticker = viewModelScope.launch {
+                    while (true) {
+                        delay(200)
+                        val share = ((SystemClock.elapsedRealtime() - started).toFloat() / READY_WAIT_MS)
+                            .coerceIn(0f, 1f)
+                        setOperationProgress(0.5f + 0.45f * share)
+                    }
+                }
+                try {
+                    withContext(Dispatchers.IO) { Prober.waitReady(READY_WAIT_MS) }
+                } finally {
+                    ticker.cancel()
+                }
             },
             disconnect = {
                 val down = try {
@@ -37,13 +65,22 @@ internal suspend fun MainViewModel.connectUsingI1(text: String) {
                 if (!down) notify("Не удалось подтвердить отключение VPN. Проверьте состояние туннеля.")
                 down
             },
-            retry = { notify("Пробую запасной вариант I1…") },
-            remember = { chosen -> repository.remember(store, account, text, chosen) },
+            retry = {
+                setOperationProgress(0.1f)
+                notify("Пробую запасной вариант I1…")
+            },
+            remember = { chosen ->
+                if (tuned) {
+                    check(store.cfg == original && store.account == account)
+                    store.activeCfg = chosen
+                } else repository.remember(store, account, original, chosen)
+            },
         )
         if (selected == null) {
             notify("Связь через WARP не подтверждена. Проверка могла не получить ответ. Тестовый туннель отключён; сохранённый профиль не изменён.")
         } else {
-            setCfg(selected)
+            setOperationProgress(1f)
+            if (!tuned) setCfg(selected)
             notify(if (selected != text) "Подключено через запасной I1. Рабочий вариант сохранён."
                 else "Подключено: проверка подтвердила WARP.")
             if (state.value.watchOn) WatchdogService.start(ctx)

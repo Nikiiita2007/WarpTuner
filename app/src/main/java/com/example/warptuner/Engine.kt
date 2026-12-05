@@ -68,10 +68,12 @@ object Engine {
             .openConnection() as HttpURLConnection
         c.connectTimeout = 8000
         c.readTimeout = 8000
+        c.instanceFollowRedirects = false
         c.useCaches = false
         val trace = try {
+            if (c.responseCode != 200) throw IOException("Trace unavailable")
             c.inputStream.bufferedReader().use { reader ->
-                reader.readText().lines()
+                reader.readBounded(16_384).lineSequence()
                     .filter { it.startsWith("warp=") || it.startsWith("ip=") || it.startsWith("loc=") }
                     .joinToString("\n")
             }.ifBlank { "Сервис trace не вернул диагностические поля." }

@@ -44,6 +44,15 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         Text("2. Шаблон обфускации", style = MaterialTheme.typography.titleMedium)
         Text("Строки, которые добавляются в [Interface]: Jc, Jmin, Jmax, S, H, I1. Если встроенный шаблон не подключается в вашей сети, вставьте рабочий конфиг в поле 4 и нажмите «Взять из конфига».")
         OutlinedTextField(value = tpl, onValueChange = { tpl = it }, enabled = !busy, minLines = 5, modifier = Modifier.fillMaxWidth())
+        ActionButton(enabled = !busy, onClick = {
+            showRegistrationNotice = false
+            msg = try {
+                store.template = tpl
+                "Шаблон сохранён."
+            } catch (_: SecretStorageException) {
+                "Не удалось сохранить шаблон в защищённом хранилище."
+            }
+        }) { Text("Сохранить") }
         Row {
             TextButton(enabled = !busy, onClick = { tpl = DEFAULT_TEMPLATE }) { Text("Сбросить") }
             TextButton(enabled = !busy, onClick = { tpl = extractTemplate(manualDraft ?: state.cfg) }) { Text("Взять из конфига") }
@@ -53,15 +62,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         OutlinedTextField(value = ep, onValueChange = { ep = it }, enabled = !busy, singleLine = true, label = { Text("адрес:порт") }, modifier = Modifier.fillMaxWidth())
         ActionButton(enabled = !busy, onClick = {
             showRegistrationNotice = false
-            msg = try {
-                when {
-                    store.account.isBlank() -> "Не сохранено: сначала создайте аккаунт."
-                    vm.applyConfigSettings(tpl, ep) -> "Шаблон и endpoint применены к конфигу аккаунта"
-                    else -> "Не сохранено: проверьте настройки конфига и дождитесь завершения операции."
-                }
-            } catch (_: SecretStorageException) {
-                "Не удалось безопасно сохранить конфиг. Введённые данные не изменены."
-            }
+            msg = vm.applyConfigSettings(tpl, ep)
         }) { Text("Сохранить и применить") }
         Spacer(Modifier.height(12.dp))
         Text("4. Конфиг вручную", style = MaterialTheme.typography.titleMedium)

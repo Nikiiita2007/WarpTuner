@@ -101,14 +101,20 @@ class Store internal constructor(
         return codec.decrypt(raw).orEmpty()
     }
 
-    private fun putSecret(k: String, v: String) {
-        if (v.isEmpty()) return put(k, "")
-        val enc = try {
-            codec.encrypt(v)
-        } catch (_: Exception) {
-            throw SecretStorageException()
+    private fun encrypt(value: String): String = try {
+        codec.encrypt(value)
+    } catch (_: Exception) {
+        throw SecretStorageException()
+    }
+
+    private fun putSecret(k: String, v: String) = put(k, if (v.isEmpty()) "" else encrypt(v))
+
+    internal fun importProfile(config: String) {
+        val encrypted = encrypt(config)
+        p.edit {
+            putString("cfg", encrypted)
+            remove("account")
         }
-        put(k, enc)
     }
 
     /**
@@ -137,11 +143,18 @@ class Store internal constructor(
         get() = secret("cfg")
         set(v) = putSecret("cfg", v)
     var template: String
-        get() = s("tpl", DEFAULT_TEMPLATE)
-        set(v) = put("tpl", v)
+        get() = if (p.contains("tpl")) secret("tpl") else DEFAULT_TEMPLATE
+        set(v) = putSecret("tpl", v)
     var endpoint: String
         get() = s("endpoint")
         set(v) = put("endpoint", v)
+    internal fun saveConfigSettings(template: String, endpoint: String) {
+        p.edit {
+            putString("tpl", encrypt(template))
+            putString("endpoint", endpoint)
+        }
+    }
+
     var account: String
         get() = secret("account")
         set(v) = putSecret("account", v)
@@ -277,15 +290,9 @@ object WarpApi {
 
             phase = "read_body"
             val text = c.inputStream.bufferedReader().use { reader ->
-                buildString {
-                    val buffer = CharArray(4096)
-                    while (true) {
-                        checkActive()
-                        c.readTimeout = deadline.socketTimeoutMillis(30000)
-                        val count = reader.read(buffer)
-                        if (count < 0) break
-                        append(buffer, 0, count)
-                    }
+                reader.readBounded(256 * 1024) {
+                    checkActive()
+                    c.readTimeout = deadline.socketTimeoutMillis(30000)
                 }
             }
             checkActive()
