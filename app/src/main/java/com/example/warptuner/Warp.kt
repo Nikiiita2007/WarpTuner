@@ -142,6 +142,13 @@ class Store internal constructor(
     var endpoint: String
         get() = s("endpoint")
         set(v) = put("endpoint", v)
+    internal fun saveConfigSettings(template: String, endpoint: String) {
+        p.edit {
+            putString("tpl", template)
+            putString("endpoint", endpoint)
+        }
+    }
+
     var account: String
         get() = secret("account")
         set(v) = putSecret("account", v)

@@ -1,32 +1,26 @@
 package com.example.warptuner
 
-import org.json.JSONException
-import org.json.JSONObject
-
 internal fun MainViewModel.configEditingBlocked(): Boolean =
     state.value.operation != null || TuneState.ui.value.running ||
         tunnelOperationCoordinator.idleSnapshot() == null
 
-internal fun MainViewModel.applyConfigSettings(template: String, endpoint: String): Boolean {
-    if (configEditingBlocked()) return false
-    val account = store.account
-    if (account.isBlank() || endpoint.any { it == '\r' || it == '\n' }) return false
-    val candidate = try {
-        val json = JSONObject(account)
-        val warpAccount = WarpAccount(
-            json.getString("priv"), json.getString("v4"), json.getString("v6"),
-            json.getString("pub"), json.getString("ep")
-        )
-        buildConfig(warpAccount, template, endpoint.trim())
-    } catch (_: JSONException) {
-        return false
+internal fun MainViewModel.applyConfigSettings(template: String, endpoint: String): String {
+    if (endpoint.any { it == '\r' || it == '\n' }) return "Введите endpoint в одну строку."
+    if (configEditingBlocked()) return "Дождитесь завершения текущей операции."
+    val token = tunnelOperationCoordinator.tryAcquire()
+        ?: return "Дождитесь завершения текущей операции."
+    try {
+        store.saveConfigSettings(template, endpoint.trim())
+        if (store.account.isBlank()) return "Настройки сохранены. Для их применения нужен WARP-аккаунт."
+        val config = rebuildConfig(store)
+            ?: return "Настройки сохранены. Не удалось собрать конфиг. Проверьте шаблон и endpoint."
+        setCfg(config)
+        return "Шаблон и endpoint применены к конфигу аккаунта."
+    } catch (_: SecretStorageException) {
+        return "Настройки сохранены. Не удалось записать конфиг в защищённое хранилище."
+    } finally {
+        tunnelOperationCoordinator.release(token)
     }
-    if (validateConfig(candidate) != null) return false
-    store.cfg = candidate
-    store.template = template
-    store.endpoint = endpoint.trim()
-    setCfg(candidate)
-    return true
 }
 
 /** Same validation and normalization as file/clipboard import. Null means success. */

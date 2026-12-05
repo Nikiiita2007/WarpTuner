@@ -45,7 +45,7 @@ internal suspend fun MainViewModel.connectUsingI1(text: String) {
                     }
                 }
                 try {
-                    withContext(Dispatchers.IO) { Prober.waitReady(READY_WAIT_MS.toInt()) }
+                    withContext(Dispatchers.IO) { Prober.waitReady(READY_WAIT_MS) }
                 } finally {
                     ticker.cancel()
                 }
