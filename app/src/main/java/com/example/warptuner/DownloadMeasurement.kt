@@ -2,7 +2,7 @@ package com.example.warptuner
 
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
+import android.net.Network
 import java.net.URL
 import java.util.Locale
 
@@ -33,9 +33,9 @@ internal fun measureDownload(
     return DownloadSample(bytes, (nanoTime() - started).coerceAtLeast(1))
 }
 
-internal fun downloadSpeedSummary(): String {
+internal fun downloadSpeedSummary(network: Network?): String {
     val connection = URL("https://speed.cloudflare.com/__down?bytes=5000000")
-        .openConnection() as HttpURLConnection
+        .openProbeConnection(network)
     connection.connectTimeout = 6000
     connection.readTimeout = 2000
     connection.instanceFollowRedirects = false
@@ -45,8 +45,8 @@ internal fun downloadSpeedSummary(): String {
     return try {
         if (connection.responseCode != 200) throw IOException("Speed endpoint unavailable")
         val sample = connection.inputStream.use { measureDownload(it) }
-        String.format(Locale.getDefault(), "Скорость загрузки: %.2f Мбит/с", sample.mbps) +
-            "\nИзмерен текущий сетевой путь приложения; замер не подтверждает маршрут через WARP."
+        val route = if (network == null) "Текущий сетевой путь приложения." else "Замер выполнен через сеть VPN."
+        String.format(Locale.getDefault(), "Скорость загрузки: %.2f Мбит/с", sample.mbps) + "\n" + route
     } catch (_: IOException) {
         "Скорость загрузки: измерение не выполнено (сеть, тайм-аут или сервис замера)."
     } finally {

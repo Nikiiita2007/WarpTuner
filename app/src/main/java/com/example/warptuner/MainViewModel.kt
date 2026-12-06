@@ -161,7 +161,7 @@ class MainViewModel internal constructor(
     fun trace() = runOperation(ForegroundOperation.CHECKING) {
         try {
             notify("Проверяю соединение…")
-            notify(withContext(Dispatchers.IO) { Engine.trace() })
+            notify(withContext(Dispatchers.IO) { Engine.trace(ctx) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

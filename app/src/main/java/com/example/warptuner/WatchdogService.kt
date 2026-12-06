@@ -116,7 +116,7 @@ class WatchdogService : Service() {
                 break
             }
             val ok = withContext(Dispatchers.IO) {
-                try { Prober.traceWarp() } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+                try { Prober.traceWarp(applicationContext.activeVpnNetwork()) } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
             }
             if (recoveryGate.snapshot() !== snapshot) {
                 fails = 0
@@ -181,7 +181,7 @@ class WatchdogService : Service() {
                         delay(1000)
                         Engine.up(applicationContext, applySplit(it, store, packageName)) == "UP"
                     },
-                    verify = { Prober.waitReady(15000) },
+                    verify = { Prober.waitReady(applicationContext, 15000) },
                     saveActive = { store.activeCfg = it },
                 )
             }

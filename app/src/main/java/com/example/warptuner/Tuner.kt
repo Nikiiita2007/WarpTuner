@@ -1,6 +1,7 @@
 package com.example.warptuner
 
 import android.content.Context
+import android.net.Network
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -8,7 +9,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.random.Random
 import kotlinx.coroutines.async
@@ -58,9 +58,9 @@ object Prober {
         "tg_web" to "https://web.telegram.org/"
     )
 
-    fun traceWarp(): Boolean {
+    fun traceWarp(network: Network): Boolean {
         val c = URL("https://www.cloudflare.com/cdn-cgi/trace")
-            .openConnection() as HttpURLConnection
+            .openProbeConnection(network)
         c.connectTimeout = 3000
         c.readTimeout = 3000
         return try {
@@ -74,20 +74,26 @@ object Prober {
         }
     }
 
-    suspend fun waitReady(maxMs: Long): Boolean {
+    suspend fun waitReady(ctx: Context, maxMs: Long, onFailure: (String) -> Unit = {}): Boolean {
         val started = System.nanoTime()
         while ((System.nanoTime() - started) / 1_000_000 < maxMs) {
             try {
-                if (traceWarp()) return true
-            } catch (_: Exception) {
+                if (traceWarp(ctx.activeVpnNetwork())) return true
+                onFailure("Сервис проверки не подтвердил WARP.")
+            } catch (e: java.io.IOException) {
+                onFailure(when (e) {
+                    is java.net.UnknownHostException -> "Через VPN не удалось разрешить имя сервиса проверки."
+                    is java.net.SocketTimeoutException -> "Сервис проверки не ответил через VPN за отведённое время."
+                    else -> "Не удалось связаться с сервисом проверки через VPN."
+                })
             }
             delay(1000)
         }
         return false
     }
 
-    fun reach(url: String): Boolean = try {
-        val c = URL(url).openConnection() as HttpURLConnection
+    fun reach(url: String, network: Network): Boolean = try {
+        val c = URL(url).openProbeConnection(network)
         c.connectTimeout = 6000
         c.readTimeout = 6000
         c.instanceFollowRedirects = false
@@ -100,9 +106,9 @@ object Prober {
         false
     }
 
-    fun speed(): Double = try {
+    fun speed(network: Network? = null): Double = try {
         val c = URL("https://speed.cloudflare.com/__down?bytes=10000000")
-            .openConnection() as HttpURLConnection
+            .openProbeConnection(network)
         c.connectTimeout = 6000
         c.readTimeout = 6000
         c.useCaches = false
@@ -133,19 +139,19 @@ object Prober {
         return Math.round(v * 100) / 100.0
     }
 
-    suspend fun measure(name: String, p: Params, cfg: String): TuneResult = coroutineScope {
+    suspend fun measure(network: Network, name: String, p: Params, cfg: String): TuneResult = coroutineScope {
         val traces = (1..4).map {
             async(Dispatchers.IO) {
                 val t = System.nanoTime()
                 val ok = try {
-                    traceWarp()
+                    traceWarp(network)
                 } catch (_: Exception) {
                     false
                 }
                 if (ok) (System.nanoTime() - t) / 1e6 else -1.0
             }
         }
-        val siteJobs = SITES.map { (k, u) -> k to async(Dispatchers.IO) { reach(u) } }
+        val siteJobs = SITES.map { (k, u) -> k to async(Dispatchers.IO) { reach(u, network) } }
         val rtts = traces.awaitAll().filter { it >= 0 }
         if (rtts.isEmpty()) {
             siteJobs.forEach { it.second.cancel() }
@@ -165,7 +171,7 @@ object Prober {
         val rtt = rtts.sorted()[rtts.size / 2]
         val loss = (4 - rtts.size) / 4.0
         val sites = siteJobs.associate { (k, j) -> k to j.await() }
-        val mbps = if (sites.values.none { it }) 0.0 else withContext(Dispatchers.IO) { speed() }
+        val mbps = if (sites.values.none { it }) 0.0 else withContext(Dispatchers.IO) { speed(network) }
         TuneResult(name, p, true, rtt, loss, mbps, sites, score(true, rtt, loss, mbps, sites), cfg)
     }
 }
@@ -290,7 +296,7 @@ object Tuner {
                 val text = applyEndpoint(applyParams(base, p), p.endpoint)
                 val r = try {
                     Engine.up(ctx, applySplit(text, store, ctx.packageName))
-                    if (!Prober.waitReady(8000)) {
+                    if (!Prober.waitReady(ctx, 8000)) {
                         TuneResult(
                             name,
                             p,
@@ -304,7 +310,7 @@ object Tuner {
                             "туннель не поднялся за 8 с"
                         )
                     } else {
-                        Prober.measure(name, p, text)
+                        Prober.measure(ctx.activeVpnNetwork(), name, p, text)
                     }
                 } catch (e: CancellationException) {
                     throw e

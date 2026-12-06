@@ -31,6 +31,7 @@ internal suspend fun MainViewModel.connectUsingI1(text: String) {
         WatchdogService.stop(ctx)
         setOperationProgress(0.1f)
         notify("Подключаюсь…")
+        var probeFailure = "Связь через WARP не подтверждена."
         val selected = connectAndRememberProfile(
             original = text,
             alternative = alternative,
@@ -51,7 +52,7 @@ internal suspend fun MainViewModel.connectUsingI1(text: String) {
                     }
                 }
                 try {
-                    withContext(Dispatchers.IO) { Prober.waitReady(READY_WAIT_MS) }
+                    withContext(Dispatchers.IO) { Prober.waitReady(ctx, READY_WAIT_MS) { probeFailure = it } }
                 } finally {
                     ticker.cancel()
                 }
@@ -77,7 +78,7 @@ internal suspend fun MainViewModel.connectUsingI1(text: String) {
             },
         )
         if (selected == null) {
-            notify("Связь через WARP не подтверждена. Проверка могла не получить ответ. Тестовый туннель отключён; сохранённый профиль не изменён.")
+            notify("$probeFailure Тестовый туннель отключён; сохранённый профиль не изменён.")
         } else {
             setOperationProgress(1f)
             if (!tuned) setCfg(selected)
