@@ -1,5 +1,6 @@
 package com.example.warptuner
 
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -38,8 +40,12 @@ fun WarpConfigScreen(vm: MainViewModel, onBack: () -> Unit) {
     val profile = state.generatedWarpProfile?.takeIf { it.format == format }
     val working = state.operation != null || state.exportingWarpProfile
     val busy = working || pickingFile || tuning.running
+    // Match the system's MIME mapping so a document provider can keep the .conf extension.
+    val configMimeType = remember {
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension("conf") ?: "application/octet-stream"
+    }
     val createDocument = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream")
+        ActivityResultContracts.CreateDocument(configMimeType)
     ) { uri ->
         pickingFile = false
         if (uri != null) vm.exportGeneratedWarpConfig(uri)
