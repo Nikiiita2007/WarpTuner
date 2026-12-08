@@ -43,6 +43,14 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="vpn_connection_monitor" />
         </service>
+        <service
+            android:name=".TelegramProxyService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="user_enabled_loopback_proxy_over_vpn" />
+        </service>
         <activity
             android:name=".MainActivity"
             android:exported="true"

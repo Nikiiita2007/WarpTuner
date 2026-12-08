@@ -78,6 +78,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
             }
         }
         Spacer(Modifier.height(12.dp))
+        TelegramProxyControls(store, busy)
+        Spacer(Modifier.height(12.dp))
         Text("1. WARP-аккаунт", style = MaterialTheme.typography.titleMedium)
         Text("Приложение регистрирует бесплатное устройство в Cloudflare и собирает конфиг само, если сервис регистрации доступен в вашей сети. Если регистрация не проходит, вставьте готовый конфиг ниже.")
         ActionButton(enabled = !busy, onClick = {
