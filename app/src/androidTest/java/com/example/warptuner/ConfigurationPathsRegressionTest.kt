@@ -3,6 +3,10 @@ package com.example.warptuner
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Before
@@ -78,5 +82,49 @@ class ConfigurationPathsRegressionTest {
         assertNull(validateConfig(reloaded.cfg))
         assertTrue(reloaded.cfg.contains("AllowedIPs = 0.0.0.0/0, ::/0"))
         assertTrue(reloaded.cfg.contains("Endpoint = 192.0.2.1:2408"))
+    }
+
+    @Test fun settingsRejectUnsupportedTemplateWithoutRewritingTheProfile() {
+        val original = buildConfig(account, DEFAULT_TEMPLATE, "")
+        store.saveRegistration(account.encode(), original) {}
+        val originalTemplate = store.template
+
+        assertThrows(InvalidObfuscationTemplate::class.java) {
+            vm.applyConfigSettings("DNS = 192.0.2.1", "192.0.2.2:2408")
+        }
+
+        assertEquals(original, store.cfg)
+        assertEquals(originalTemplate, store.template)
+    }
+
+    @Test fun generatorReusesTheAccountAndSavesOnlyAfterExplicitApply() {
+        val original = buildConfig(account, DEFAULT_TEMPLATE, "192.0.2.2:2408")
+        val encodedAccount = account.encode()
+        store.saveRegistration(encodedAccount, original) {}
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            vm.setCfg(original)
+            vm.navigate(AppScreen.WARP_CONFIG)
+            vm.generateWarpConfig(WarpConfigFormat.WIREGUARD)
+        }
+        val generated = runBlocking {
+            withTimeout(5_000) {
+                vm.state.first { it.generatedWarpProfile != null && it.operation == null }
+            }
+        }
+        val profile = checkNotNull(generated.generatedWarpProfile)
+        assertEquals(WarpConfigFormat.WIREGUARD, profile.format)
+        assertEquals(account, profile.account)
+        assertNull(validateConfig(profile.config))
+        assertFalse(profile.config.contains("Jc ="))
+        assertEquals(original, Store(app).cfg)
+        assertEquals(original, generated.cfg)
+
+        instrumentation.runOnMainSync { vm.saveGeneratedWarpConfig() }
+        runBlocking {
+            withTimeout(5_000) { vm.state.first { it.cfg == profile.config && it.operation == null } }
+        }
+        assertEquals(encodedAccount, Store(app).account)
+        assertEquals(profile.config, Store(app).cfg)
     }
 }

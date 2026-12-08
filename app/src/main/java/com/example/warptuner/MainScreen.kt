@@ -45,6 +45,7 @@ fun AppNav(vm: MainViewModel) {
             AppScreen.ONBOARDING -> OnboardingScreen(onDone = { vm.finishOnboarding() })
             AppScreen.SETTINGS -> SettingsScreen(vm = vm, onBack = { vm.navigate(AppScreen.MAIN) })
             AppScreen.APPS -> AppsScreen(vm.store, onBack = { vm.navigate(AppScreen.MAIN) })
+            AppScreen.WARP_CONFIG -> WarpConfigScreen(vm, onBack = { vm.navigate(AppScreen.MAIN) })
             AppScreen.MAIN -> MainScreen(vm)
         }
     }
@@ -63,12 +64,17 @@ fun MainScreen(vm: MainViewModel) {
     var showHelp by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
     val running = ui.running
-    val busy = running || state.operation != null || pending != null
-    val best = ui.outcome?.ranked?.firstOrNull()
+    val busy = running || state.operation != null || state.exportingWarpProfile || pending != null
+    val best = remember(ui.outcome, state.cfg) {
+        ui.outcome?.ranked?.firstOrNull { it.matchesProfile(state.cfg) }
+    }
     val baseline = ui.outcome?.baseline
     val cfg = state.cfg
     val animatedProgress by animateFloatAsState(
         targetValue = ui.progress, animationSpec = tween(300), label = "tuneProgress"
+    )
+    val animatedOperationProgress by animateFloatAsState(
+        targetValue = state.operationProgress, animationSpec = tween(300), label = "operationProgress"
     )
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
@@ -116,31 +122,37 @@ fun MainScreen(vm: MainViewModel) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text("Конфиг ещё не создан", style = MaterialTheme.typography.titleMedium)
-                    Text("Приложение может зарегистрировать бесплатный WARP-аккаунт, если сервис регистрации доступен в вашей сети. Вставить готовый конфиг можно в настройках.")
-                    ActionButton(enabled = !busy, onClick = { vm.createAccount() }) { Text("Создать автоматически") }
+                    Text("Создайте профиль WARP или импортируйте готовый конфиг.")
+                    ActionButton(enabled = !busy, onClick = { vm.navigate(AppScreen.WARP_CONFIG) }) { Text("Генератор WARP") }
                     if (!busy) {
                         Spacer(Modifier.height(8.dp))
-                        Text("или импортируйте готовый конфиг:")
                         ImportButtons(store, onDone = { vm.setCfg(it) }, onMsg = { vm.notify(it) })
                     }
                 }
             }
         } else {
             Text(if (store.account.isNotBlank()) "Конфиг: создан приложением (WARP-аккаунт)" else "Конфиг: импортирован или введён вручную")
+            TextButton(enabled = !busy, onClick = { vm.navigate(AppScreen.WARP_CONFIG) }) { Text("Генератор WARP") }
         }
+        AnimatedNotice(state.notice, Modifier.fillMaxWidth())
         if (state.operation != null || pending != null) {
             val operationLabel = if (pending != null) "Ожидание разрешения VPN…" else when (state.operation) {
                 ForegroundOperation.REGISTERING -> "Регистрация WARP-аккаунта…"
                 ForegroundOperation.CONNECTING -> "Подключение и проверка соединения…"
                 ForegroundOperation.DISCONNECTING -> "Отключение туннеля…"
                 ForegroundOperation.CHECKING -> "Проверка соединения…"
+                ForegroundOperation.GENERATING_CONFIG -> "Генерация профиля WARP…"
+                ForegroundOperation.SAVING_CONFIG -> "Сохранение профиля WARP…"
                 null -> ""
             }
             Text(operationLabel, style = MaterialTheme.typography.bodyMedium)
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (pending == null && state.operation == ForegroundOperation.CONNECTING) {
+                LinearProgressIndicator(progress = { animatedOperationProgress }, modifier = Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
             Spacer(Modifier.height(8.dp))
         }
-        AnimatedNotice(state.notice, Modifier.fillMaxWidth())
         AnimatedNotice(watch, Modifier.fillMaxWidth(), MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = state.watchOn, enabled = !busy, onCheckedChange = { vm.setWatch(it) })

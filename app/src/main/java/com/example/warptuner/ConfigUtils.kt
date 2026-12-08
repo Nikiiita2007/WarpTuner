@@ -5,38 +5,42 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
-fun buildConfig(a: WarpAccount, template: String, endpointOverride: String): String = buildString {
-    appendLine("[Interface]")
-    appendLine("PrivateKey = ${a.privateKey}")
-    appendLine("Address = ${a.v4}/32, ${a.v6}/128")
-    appendLine("DNS = 1.1.1.1, 1.0.0.1")
-    appendLine("MTU = 1280")
-    template.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { appendLine(it) }
-    appendLine()
-    appendLine("[Peer]")
-    appendLine("PublicKey = ${a.peerKey}")
-    appendLine("AllowedIPs = 0.0.0.0/0, ::/0")
-    appendLine("Endpoint = ${endpointOverride.ifBlank { a.endpoint }}")
-    appendLine("PersistentKeepalive = 25")
+private val obfuscationFields = setOf(
+    "jc", "jmin", "jmax",
+    "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4",
+    "i1", "i2", "i3", "i4", "i5",
+    "j1", "j2", "j3", "itime"
+)
+
+private fun isObfuscationField(line: String): Boolean =
+    line.substringBefore('=', "").trim().lowercase() in obfuscationFields
+
+internal class InvalidObfuscationTemplate : IllegalArgumentException(
+    "В шаблоне разрешены только параметры обфускации AmneziaWG."
+)
+
+internal fun validatedObfuscationLines(template: String): List<String> {
+    val templateLines = template.lineSequence()
+        .map { it.substringBefore('#').trim() }
+        .filter { it.isNotEmpty() }
+        .toList()
+    if (templateLines.any { !isObfuscationField(it) }) throw InvalidObfuscationTemplate()
+    return templateLines
 }
 
 fun extractTemplate(conf: String): String {
-    val skip = setOf("privatekey", "address", "dns", "mtu")
     var inIface = false
     val out = mutableListOf<String>()
     for (raw in conf.lines()) {
-        val l = raw.trim()
+        val l = raw.substringBefore('#').trim()
         if (l.startsWith("[")) { inIface = l.equals("[Interface]", true); continue }
-        if (!inIface || l.isEmpty()) continue
-        if (l.substringBefore("=").trim().lowercase() in skip) continue
-        out += l
+        if (inIface && isObfuscationField(l)) out += l
     }
     return out.joinToString("\n")
 }
 
-private fun checkedConfig(account: WarpAccount, template: String, endpoint: String): String {
-    require(endpoint.none { it == '\r' || it == '\n' }) { "Endpoint должен занимать одну строку." }
-    val config = buildConfig(account, template, endpoint.trim())
+internal fun checkedConfig(account: WarpAccount, template: String, endpoint: String): String {
+    val config = buildConfig(account, template, endpoint)
     require(validateConfig(config) == null) { "Сгенерирован некорректный конфиг. Проверьте шаблон и endpoint." }
     return config
 }
@@ -45,8 +49,7 @@ fun rebuildConfig(store: Store): String? {
     val account = store.account
     if (account.isBlank()) return null
     val a = try {
-        val j = JSONObject(account)
-        WarpAccount(j.getString("priv"), j.getString("v4"), j.getString("v6"), j.getString("pub"), j.getString("ep"))
+        decodeWarpAccount(account)
     } catch (_: JSONException) {
         return null
     }
@@ -59,6 +62,19 @@ fun rebuildConfig(store: Store): String? {
     return config
 }
 
+internal fun decodeWarpAccount(encoded: String): WarpAccount {
+    val json = JSONObject(encoded)
+    return WarpAccount(
+        json.getString("priv"), json.getString("v4"), json.getString("v6"),
+        json.getString("pub"), json.getString("ep")
+    )
+}
+
+internal fun WarpAccount.encode(): String = JSONObject()
+    .put("priv", privateKey).put("v4", v4).put("v6", v6)
+    .put("pub", peerKey).put("ep", endpoint)
+    .toString()
+
 fun createAccount(store: Store): String = createAccount(store) {}
 
 internal fun createAccount(store: Store, checkActive: () -> Unit): String {
@@ -66,12 +82,7 @@ internal fun createAccount(store: Store, checkActive: () -> Unit): String {
     val a = WarpApi.registerCheckingCancellation(checkActive)
     checkActive()
     val config = checkedConfig(a, store.template, store.endpoint)
-    val account = JSONObject()
-        .put("priv", a.privateKey).put("v4", a.v4).put("v6", a.v6)
-        .put("pub", a.peerKey).put("ep", a.endpoint)
-        .toString()
-    checkActive()
-    store.saveRegistration(account, config, checkActive)
+    store.saveRegistration(a.encode(), config, checkActive)
     return config
 }
 
@@ -96,7 +107,7 @@ fun applySplit(cfg: String, mode: String, appsCsv: String, ownPkg: String): Stri
     var done = false
     for (l in clean) {
         out += l
-        if (!done && l.trim().equals("[Interface]", ignoreCase = true)) {
+        if (!done && l.substringBefore('#').trim().equals("[Interface]", ignoreCase = true)) {
             out += "$key = ${apps.joinToString(", ")}"
             done = true
         }
@@ -105,6 +116,7 @@ fun applySplit(cfg: String, mode: String, appsCsv: String, ownPkg: String): Stri
 }
 
 fun validateConfig(raw: String): String? {
+    if (raw.length > CONFIG_CHAR_LIMIT) return "Конфиг превышает допустимый размер."
     val t = raw.trim()
     if (t.isEmpty()) return "Нечего импортировать: пусто."
     if (t.startsWith("vpn://")) {
@@ -113,18 +125,17 @@ fun validateConfig(raw: String): String? {
     return try {
         Config.parse(ByteArrayInputStream(t.toByteArray()))
         null
-    } catch (e: Throwable) {
-        "Конфиг не распознан: ${e.message}"
+    } catch (_: Exception) {
+        "Конфиг не распознан. Проверьте разделы и значения полей."
     }
 }
 
 fun tryImport(raw: String, store: Store): String? {
     validateConfig(raw)?.let { return it }
     try {
-        store.cfg = raw.trim()
+        store.importProfile(raw.trim())
     } catch (_: SecretStorageException) {
         return "Не удалось безопасно сохранить конфиг. Импорт отменён."
     }
-    store.account = ""
     return null
 }

@@ -40,38 +40,44 @@ private val registrationDeadline = ThreadLocal<RegistrationDeadline>()
 
 internal class RegistrationNetworkException(message: String) : RuntimeException(message)
 
-private suspend fun createOnRoute(store: Store, route: String, deadline: RegistrationDeadline): String {
-    val context = currentCoroutineContext()
-    context.ensureActive()
-    deadline.check()
-    return withRegistrationCancellation(deadline) {
-        val previous = registrationRoute.get()
-        val previousDeadline = registrationDeadline.get()
-        registrationRoute.set(route)
-        registrationDeadline.set(deadline)
-        try {
-            createAccount(store) {
-                context.ensureActive()
-                deadline.check()
+private suspend fun <T> onRegistrationRoute(
+    register: (checkActive: () -> Unit) -> T
+): T {
+    val deadline = RegistrationDeadline(REGISTRATION_BUDGET_MS)
+    return withContext(Dispatchers.IO) {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        deadline.check()
+        withRegistrationCancellation(deadline) {
+            val previous = registrationRoute.get()
+            val previousDeadline = registrationDeadline.get()
+            registrationRoute.set("direct")
+            registrationDeadline.set(deadline)
+            try {
+                register {
+                    context.ensureActive()
+                    deadline.check()
+                }
+            } finally {
+                if (previous == null) registrationRoute.remove() else registrationRoute.set(previous)
+                if (previousDeadline == null) registrationDeadline.remove() else registrationDeadline.set(previousDeadline)
             }
-        } finally {
-            if (previous == null) registrationRoute.remove() else registrationRoute.set(previous)
-            if (previousDeadline == null) registrationDeadline.remove() else registrationDeadline.set(previousDeadline)
         }
     }
 }
 
 /** Uses existing default routing; never starts or stops a tunnel for registration. */
 @Suppress("UNUSED_PARAMETER")
-suspend fun createAccountSmart(ctx: Context, store: Store): String {
-    val deadline = RegistrationDeadline(REGISTRATION_BUDGET_MS)
-    // Automatic saved-tunnel fallback is disabled until exclusive ownership exists.
-    // In particular, a network error must not replace or stop another operation's VPN.
-    return withContext(Dispatchers.IO) { createOnRoute(store, "direct", deadline) }
-}
+suspend fun createAccountSmart(ctx: Context, store: Store): String =
+    onRegistrationRoute { checkActive -> createAccount(store, checkActive) }
+
+internal suspend fun registerWarpAccount(): WarpAccount =
+    onRegistrationRoute(WarpApi::registerCheckingCancellation)
 
 internal class SecretStorageException :
     IllegalStateException("Не удалось зашифровать данные для сохранения")
+
+private val warpExportDraftLock = Any()
 
 class Store internal constructor(
     ctx: Context,
@@ -101,14 +107,50 @@ class Store internal constructor(
         return codec.decrypt(raw).orEmpty()
     }
 
-    private fun putSecret(k: String, v: String) {
-        if (v.isEmpty()) return put(k, "")
-        val enc = try {
-            codec.encrypt(v)
-        } catch (_: Exception) {
-            throw SecretStorageException()
+    private fun putSecret(k: String, v: String) = put(k, if (v.isEmpty()) "" else encryptSecret(v))
+
+    private fun encryptSecret(value: String): String = try {
+        codec.encrypt(value)
+    } catch (_: Exception) {
+        throw SecretStorageException()
+    }
+
+    internal val generatorAccount: String
+        get() = codec.decrypt(s("generator_account")).orEmpty()
+
+    internal fun saveGeneratorAccount(account: String) {
+        val encrypted = encryptSecret(account)
+        if (!p.edit().putString("generator_account", encrypted).commit()) throw SecretStorageException()
+    }
+
+    internal fun saveWarpExportDraft(filename: String, config: String) = synchronized(warpExportDraftLock) {
+        val encrypted = encryptSecret(config)
+        val saved = p.edit()
+            .putString("warp_export_filename", filename)
+            .putString("warp_export_config", encrypted)
+            .commit()
+        if (!saved) throw SecretStorageException()
+    }
+
+    internal fun readWarpExportDraft(filename: String): String? = synchronized(warpExportDraftLock) {
+        if (s("warp_export_filename") != filename) return null
+        codec.decrypt(s("warp_export_config"))
+    }
+
+    internal fun clearWarpExportDraft(filename: String) {
+        synchronized(warpExportDraftLock) {
+            if (s("warp_export_filename") == filename) {
+                p.edit().remove("warp_export_filename").remove("warp_export_config").commit()
+            }
         }
-        put(k, enc)
+    }
+
+    internal fun importProfile(config: String) {
+        val encrypted = encryptSecret(config)
+        p.edit {
+            putString("cfg", encrypted)
+            remove("account")
+        }
     }
 
     /**
@@ -137,11 +179,21 @@ class Store internal constructor(
         get() = secret("cfg")
         set(v) = putSecret("cfg", v)
     var template: String
-        get() = s("tpl", DEFAULT_TEMPLATE)
-        set(v) = put("tpl", v)
+        get() = if (p.contains("tpl")) secret("tpl") else DEFAULT_TEMPLATE
+        set(v) = putSecret("tpl", v)
     var endpoint: String
         get() = s("endpoint")
         set(v) = put("endpoint", v)
+    internal fun saveConfigSettings(template: String, endpoint: String, config: String? = null) {
+        val encryptedTemplate = encryptSecret(template)
+        val encryptedConfig = config?.let(::encryptSecret)
+        p.edit {
+            putString("tpl", encryptedTemplate)
+            putString("endpoint", endpoint)
+            if (encryptedConfig != null) putString("cfg", encryptedConfig)
+        }
+    }
+
     var account: String
         get() = secret("account")
         set(v) = putSecret("account", v)
@@ -277,15 +329,9 @@ object WarpApi {
 
             phase = "read_body"
             val text = c.inputStream.bufferedReader().use { reader ->
-                buildString {
-                    val buffer = CharArray(4096)
-                    while (true) {
-                        checkActive()
-                        c.readTimeout = deadline.socketTimeoutMillis(30000)
-                        val count = reader.read(buffer)
-                        if (count < 0) break
-                        append(buffer, 0, count)
-                    }
+                reader.readBounded(256 * 1024) {
+                    checkActive()
+                    c.readTimeout = deadline.socketTimeoutMillis(30000)
                 }
             }
             checkActive()

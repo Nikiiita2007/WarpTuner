@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,6 +18,32 @@ class ConfigUtilsTest {
     )
 
     private val plainCfg = "[Interface]\nPrivateKey = X\n\n[Peer]\nEndpoint = a:1"
+
+    @Test
+    fun generationIsRepeatableAndStaticOutputMatchesExistingFormat() {
+        val params = ConfigParams(account, "I1 = <r 16>", "")
+        val expected = """
+            [Interface]
+            PrivateKey = PRIV
+            Address = 172.16.0.2/32, 2606:4700::2/128
+            DNS = 1.1.1.1, 1.0.0.1
+            MTU = 1280
+            I1 = <r 16>
+
+            [Peer]
+            PublicKey = PUB
+            AllowedIPs = 0.0.0.0/0, ::/0
+            Endpoint = engage.cloudflareclient.com:2408
+            PersistentKeepalive = 25
+        """.trimIndent() + "\n"
+        assertEquals(expected, ConfigGenerator().generate(params))
+        val dynamic = ConfigGenerator(I1Provider.Dynamic(listOf("<r 24>", "<r 32>")))
+        val generated = dynamic.generate(params, seed = 187)
+        assertEquals(generated, dynamic.generate(params, seed = 187))
+        val i1 = requireNotNull(profileI1(generated))
+        assertTrue(i1 in listOf("<r 24>", "<r 32>"))
+        assertEquals(expected.replace("<r 16>", i1), generated)
+    }
 
     @Test
     fun buildConfig_containsAccountFieldsAndTrimmedTemplate() {
@@ -38,6 +65,45 @@ class ConfigUtilsTest {
     }
 
     @Test
+    fun generateWarpProfileUsesTheSameAccountInBothFormats() {
+        val key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+        val registered = account.copy(privateKey = key, peerKey = key)
+        val endpoint = "192.0.2.1:2408"
+        val wireGuard = generateWarpProfile(registered, WarpConfigFormat.WIREGUARD, DEFAULT_TEMPLATE, endpoint)
+        val amnezia = generateWarpProfile(registered, WarpConfigFormat.AMNEZIA_WG, DEFAULT_TEMPLATE, endpoint)
+
+        assertEquals(buildConfig(registered, "", endpoint), wireGuard.config)
+        assertEquals(buildConfig(registered, DEFAULT_TEMPLATE, endpoint), amnezia.config)
+        assertEquals(registered, decodeWarpAccount(registered.encode()))
+    }
+
+    @Test
+    fun repeatedExportsSuggestDistinctWireGuardCompatibleNames() {
+        val validTunnelName = Regex("[a-zA-Z0-9_=+.-]{1,32}")
+        val names = WarpConfigFormat.entries.flatMap { format ->
+            List(5) { format.newFilename() }
+        }
+        assertEquals(names.size, names.toSet().size)
+        assertTrue(names.all { it.endsWith(".conf") && validTunnelName.matches(it.removeSuffix(".conf")) })
+    }
+
+    @Test
+    fun amneziaProfileRejectsNonObfuscationFieldsAndSections() {
+        for (invalid in listOf("PrivateKey = placeholder", "DNS = 192.0.2.1", "[Peer]", "PostUp = placeholder")) {
+            assertThrows(InvalidObfuscationTemplate::class.java) {
+                generateWarpProfile(account, WarpConfigFormat.AMNEZIA_WG, invalid, "")
+            }
+        }
+    }
+
+    @Test
+    fun generateWarpProfileRejectsMultilineEndpoint() {
+        assertThrows(IllegalArgumentException::class.java) {
+            generateWarpProfile(account, WarpConfigFormat.WIREGUARD, "", "192.0.2.1:2408\nEndpoint = 192.0.2.2:2408")
+        }
+    }
+
+    @Test
     fun extractTemplate_keepsOnlyObfuscationLinesOfInterface() {
         val conf = """
             [Interface]
@@ -45,7 +111,8 @@ class ConfigUtilsTest {
             Address = 1.2.3.4/32
             DNS = 1.1.1.1
             MTU = 1280
-            Jc = 4
+            IncludedApplications = com.example.app
+            Jc = 4 # accepted obfuscation field
             Jmin = 40
             S1 = 0
             I1 = <r 40>

@@ -5,6 +5,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-08
+
+### Added
+- WARP profile generation for WireGuard and AmneziaWG, with separate encrypted account reuse and .conf export.
+- Load AmneziaWG obfuscation parameters from a .conf file into the template editor.
+
+### Fixed
+- Endpoint and template settings can be saved before a WARP account is configured.
+- The endpoint report is placed below the tuning summary. Very slow reference measurements no longer produce misleading speed percentages.
+- Connection progress, split tunneling during tuning, and the selection of verified fallback profiles.
+- Bounded file and network reads, atomic profile import, and encrypted template storage with migration.
+
+## [4.0.0] - 2026-11-25
+
 ### Security
 - WARP private key, account and configs are encrypted at rest with an Android Keystore AES-256-GCM key; existing plaintext values are migrated on first read.
 - Copied configs are marked as sensitive on Android 13+ and the clipboard is cleared after 60 seconds.
@@ -46,6 +60,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Changed
 - Android backup of app data disabled.
 
-[Unreleased]: https://github.com/Nikiiita2007/WarpTuner/compare/v3.0...HEAD
+[Unreleased]: https://github.com/Nikiiita2007/WarpTuner/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/Nikiiita2007/WarpTuner/compare/v4.0.0...v4.1.0
+[4.0.0]: https://github.com/Nikiiita2007/WarpTuner/compare/v3.2.2...v4.0.0
 [3.0]: https://github.com/Nikiiita2007/WarpTuner/compare/v2.1...v3.0
 [2.1]: https://github.com/Nikiiita2007/WarpTuner/releases/tag/v2.1

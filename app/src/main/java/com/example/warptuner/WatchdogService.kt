@@ -116,7 +116,7 @@ class WatchdogService : Service() {
                 break
             }
             val ok = withContext(Dispatchers.IO) {
-                try { Prober.traceWarp() } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+                try { Prober.traceWarp(applicationContext.activeVpnNetwork()) } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
             }
             if (recoveryGate.snapshot() !== snapshot) {
                 fails = 0
@@ -166,7 +166,9 @@ class WatchdogService : Service() {
 
     private suspend fun recover(store: Store): Int? {
         val active = store.activeCfg
-        val ranked = outcomeFromJson(store.lastOutcome)?.ranked?.map { it.config }.orEmpty()
+        val base = store.cfg
+        val ranked = outcomeFromJson(store.lastOutcome)?.ranked
+            ?.filter { it.matchesProfile(base) }?.map { it.config }.orEmpty()
         val list = (listOf(active) + ranked).filter { it.isNotBlank() }.distinct().take(MAX_CANDIDATES)
         for ((i, cfg) in list.withIndex()) {
             val number = if (cfg == active) 0 else i + if (active.isBlank()) 1 else 0
@@ -179,7 +181,7 @@ class WatchdogService : Service() {
                         delay(1000)
                         Engine.up(applicationContext, applySplit(it, store, packageName)) == "UP"
                     },
-                    verify = { Prober.waitReady(15000) },
+                    verify = { Prober.waitReady(applicationContext, 15000) },
                     saveActive = { store.activeCfg = it },
                 )
             }

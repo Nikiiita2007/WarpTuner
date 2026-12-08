@@ -1,13 +1,23 @@
 package com.example.warptuner
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 
 @Composable
 fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
@@ -15,11 +25,47 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val tune by TuneState.ui.collectAsState()
     val busy = state.operation != null || tune.running
     val store = vm.store
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var tpl by remember { mutableStateOf(store.template) }
     var ep by remember { mutableStateOf(store.endpoint) }
     var msg by remember { mutableStateOf("") }
     var manualDraft by remember { mutableStateOf<String?>(null) }
     var showRegistrationNotice by remember { mutableStateOf(state.creating) }
+    var loadingTemplate by remember { mutableStateOf(false) }
+    var templateFileMessage by remember { mutableStateOf("") }
+    val templateEditorEnabled = !busy && !loadingTemplate
+    val templateFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) {
+            loadingTemplate = false
+            return@rememberLauncherForActivityResult
+        }
+        loadingTemplate = true
+        templateFileMessage = "Читаю шаблон…"
+        scope.launch {
+            try {
+                val template = withContext(Dispatchers.IO) {
+                    val coroutineContext = currentCoroutineContext()
+                    val input = context.contentResolver.openInputStream(uri) ?: throw IOException()
+                    input.use { readObfuscationTemplate(it) { coroutineContext.ensureActive() } }
+                }
+                templateFileMessage = if (template.isBlank()) {
+                    "В разделе [Interface] нет поддерживаемых параметров обфускации."
+                } else {
+                    tpl = template
+                    "Шаблон загружен в редактор."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: ConfigFileTooLargeException) {
+                templateFileMessage = "Файл слишком большой. Выберите текстовый .conf размером не более 128 КиБ."
+            } catch (_: Exception) {
+                templateFileMessage = "Не удалось прочитать файл. Выберите доступный текстовый .conf."
+            } finally {
+                loadingTemplate = false
+            }
+        }
+    }
     BackHandler { onBack() }
     Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
         TextButton(onClick = onBack) { Text("← Назад") }
@@ -42,25 +88,49 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         I1FallbackControls(vm, busy)
         Spacer(Modifier.height(12.dp))
         Text("2. Шаблон обфускации", style = MaterialTheme.typography.titleMedium)
-        Text("Строки, которые добавляются в [Interface]: Jc, Jmin, Jmax, S, H, I1. Если встроенный шаблон не подключается в вашей сети, вставьте рабочий конфиг в поле 4 и нажмите «Взять из конфига».")
-        OutlinedTextField(value = tpl, onValueChange = { tpl = it }, enabled = !busy, minLines = 5, modifier = Modifier.fillMaxWidth())
+        Text("Параметры AmneziaWG из раздела [Interface] файла .conf.")
+        OutlinedTextField(value = tpl, onValueChange = {
+            tpl = it
+            templateFileMessage = ""
+        }, enabled = templateEditorEnabled, minLines = 5, modifier = Modifier.fillMaxWidth())
         Row {
-            TextButton(enabled = !busy, onClick = { tpl = DEFAULT_TEMPLATE }) { Text("Сбросить") }
-            TextButton(enabled = !busy, onClick = { tpl = extractTemplate(manualDraft ?: state.cfg) }) { Text("Взять из конфига") }
+            TextButton(enabled = templateEditorEnabled, onClick = {
+                tpl = DEFAULT_TEMPLATE
+                templateFileMessage = ""
+            }) { Text("Сбросить") }
+            TextButton(enabled = templateEditorEnabled, onClick = {
+                tpl = extractTemplate(manualDraft ?: state.cfg)
+                templateFileMessage = ""
+            }) { Text("Взять из конфига") }
         }
+        OutlinedButton(enabled = templateEditorEnabled, onClick = {
+            loadingTemplate = true
+            try {
+                templateFilePicker.launch(arrayOf("*/*"))
+            } catch (_: Exception) {
+                loadingTemplate = false
+                templateFileMessage = "Не удалось открыть выбор файла."
+            }
+        }) { Text("Загрузить шаблон из файла") }
+        TextButton(enabled = templateEditorEnabled, onClick = {
+            templateFileMessage = try {
+                vm.saveObfuscationTemplate(tpl)
+            } catch (e: InvalidObfuscationTemplate) {
+                e.message.orEmpty()
+            } catch (_: SecretStorageException) {
+                "Не удалось сохранить шаблон в защищённом хранилище."
+            }
+        }) { Text("Сохранить шаблон") }
+        AnimatedNotice(templateFileMessage, Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
         Text("3. Endpoint (необязательно)", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(value = ep, onValueChange = { ep = it }, enabled = !busy, singleLine = true, label = { Text("адрес:порт") }, modifier = Modifier.fillMaxWidth())
-        ActionButton(enabled = !busy, onClick = {
+        ActionButton(enabled = templateEditorEnabled, onClick = {
             showRegistrationNotice = false
             msg = try {
-                when {
-                    store.account.isBlank() -> "Не сохранено: сначала создайте аккаунт."
-                    vm.applyConfigSettings(tpl, ep) -> "Шаблон и endpoint применены к конфигу аккаунта"
-                    else -> "Не сохранено: проверьте настройки конфига и дождитесь завершения операции."
-                }
-            } catch (_: SecretStorageException) {
-                "Не удалось безопасно сохранить конфиг. Введённые данные не изменены."
+                vm.applyConfigSettings(tpl, ep)
+            } catch (e: InvalidObfuscationTemplate) {
+                e.message.orEmpty()
             }
         }) { Text("Сохранить и применить") }
         Spacer(Modifier.height(12.dp))
