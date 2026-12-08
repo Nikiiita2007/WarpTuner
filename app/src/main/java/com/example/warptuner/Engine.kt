@@ -54,10 +54,14 @@ internal class GoTunnelBackend(ctx: Context) : TunnelBackend {
         val effective = russianAppBypassConfig(applicationContext, config)
         val parsed = if (effective == config) original
             else Config.parse(ByteArrayInputStream(effective.trim().toByteArray()))
+        TelegramProxy.stop(applicationContext, "Туннель переподключается. Прокси остановлен.")
         return backend.setState(tunnel, Tunnel.State.UP, parsed).name
     }
 
-    override fun down(): String = backend.setState(tunnel, Tunnel.State.DOWN, null).name
+    override fun down(): String {
+        TelegramProxy.stop(applicationContext, "Туннель отключён. Прокси остановлен.")
+        return backend.setState(tunnel, Tunnel.State.DOWN, null).name
+    }
     override fun state(): String = backend.getState(tunnel).name
 }
 

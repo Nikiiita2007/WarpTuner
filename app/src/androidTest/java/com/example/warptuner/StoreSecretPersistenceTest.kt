@@ -47,4 +47,21 @@ class StoreSecretPersistenceTest {
             prefs.edit().putString("tpl", template).putString("endpoint", endpoint).commit()
         }
     }
+
+    @Test
+    fun telegramProxyPasswordIsEncryptedAndSurvivesReopeningTheStore() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("warptuner", Context.MODE_PRIVATE)
+        val key = "telegram_proxy_password"
+        val original = prefs.getString(key, null)
+        try {
+            prefs.edit().remove(key).commit()
+            val password = Store(context).getOrCreateTelegramProxyPassword()
+            assertTrue(password.matches(Regex("[0-9a-f]{32}")))
+            assertTrue(SecretCodec.isEncrypted(prefs.getString(key, "").orEmpty()))
+            assertEquals(password, Store(context).getOrCreateTelegramProxyPassword())
+        } finally {
+            prefs.edit().putString(key, original).commit()
+        }
+    }
 }

@@ -13,6 +13,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -117,6 +118,18 @@ class Store internal constructor(
 
     internal val generatorAccount: String
         get() = codec.decrypt(s("generator_account")).orEmpty()
+
+    internal val telegramProxyPassword: String
+        get() = codec.decrypt(s("telegram_proxy_password")).orEmpty()
+
+    internal fun getOrCreateTelegramProxyPassword(): String {
+        val saved = telegramProxyPassword
+        if (saved.isNotBlank()) return saved
+        val password = UUID.randomUUID().toString().replace("-", "")
+        val encrypted = encryptSecret(password)
+        if (!p.edit().putString("telegram_proxy_password", encrypted).commit()) throw SecretStorageException()
+        return password
+    }
 
     internal fun saveGeneratorAccount(account: String) {
         val encrypted = encryptSecret(account)
