@@ -1,6 +1,5 @@
 package com.example.warptuner
 
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 
@@ -15,16 +14,11 @@ internal fun i1SelectionAccountToken(account: String): String =
 
 /** Caller owns and closes input. No source contents are logged or persisted. */
 internal fun readSelectedI1(input: InputStream, checkActive: () -> Unit = {}): String {
-    val bytes = ByteArrayOutputStream()
-    val buffer = ByteArray(4096)
-    while (true) {
-        checkActive()
-        val count = input.read(buffer)
-        if (count < 0) break
-        if (bytes.size() + count > 131072) throw I1SelectionException(I1SelectionProblem.TOO_LARGE)
-        bytes.write(buffer, 0, count)
+    val text = try {
+        readConfigFileText(input, checkActive)
+    } catch (_: ConfigFileTooLargeException) {
+        throw I1SelectionException(I1SelectionProblem.TOO_LARGE)
     }
-    checkActive()
-    return profileI1(bytes.toString("UTF-8").removePrefix("\uFEFF"))
+    return profileI1(text)
         ?: throw I1SelectionException(I1SelectionProblem.MISSING_I1)
 }
