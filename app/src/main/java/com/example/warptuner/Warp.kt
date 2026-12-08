@@ -107,10 +107,7 @@ class Store internal constructor(
         return codec.decrypt(raw).orEmpty()
     }
 
-    private fun putSecret(k: String, v: String) {
-        if (v.isEmpty()) return put(k, "")
-        put(k, encryptSecret(v))
-    }
+    private fun putSecret(k: String, v: String) = put(k, if (v.isEmpty()) "" else encryptSecret(v))
 
     private fun encryptSecret(value: String): String = try {
         codec.encrypt(value)
@@ -148,6 +145,14 @@ class Store internal constructor(
         }
     }
 
+    internal fun importProfile(config: String) {
+        val encrypted = encryptSecret(config)
+        p.edit {
+            putString("cfg", encrypted)
+            remove("account")
+        }
+    }
+
     /**
      * Prepare both ciphertexts before publishing either preference. One editor apply
      * publishes the pair together; it is not a durable database transaction.
@@ -174,11 +179,21 @@ class Store internal constructor(
         get() = secret("cfg")
         set(v) = putSecret("cfg", v)
     var template: String
-        get() = s("tpl", DEFAULT_TEMPLATE)
-        set(v) = put("tpl", v)
+        get() = if (p.contains("tpl")) secret("tpl") else DEFAULT_TEMPLATE
+        set(v) = putSecret("tpl", v)
     var endpoint: String
         get() = s("endpoint")
         set(v) = put("endpoint", v)
+    internal fun saveConfigSettings(template: String, endpoint: String, config: String? = null) {
+        val encryptedTemplate = encryptSecret(template)
+        val encryptedConfig = config?.let(::encryptSecret)
+        p.edit {
+            putString("tpl", encryptedTemplate)
+            putString("endpoint", endpoint)
+            if (encryptedConfig != null) putString("cfg", encryptedConfig)
+        }
+    }
+
     var account: String
         get() = secret("account")
         set(v) = putSecret("account", v)
@@ -314,15 +329,9 @@ object WarpApi {
 
             phase = "read_body"
             val text = c.inputStream.bufferedReader().use { reader ->
-                buildString {
-                    val buffer = CharArray(4096)
-                    while (true) {
-                        checkActive()
-                        c.readTimeout = deadline.socketTimeoutMillis(30000)
-                        val count = reader.read(buffer)
-                        if (count < 0) break
-                        append(buffer, 0, count)
-                    }
+                reader.readBounded(256 * 1024) {
+                    checkActive()
+                    c.readTimeout = deadline.socketTimeoutMillis(30000)
                 }
             }
             checkActive()

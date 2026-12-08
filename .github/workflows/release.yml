@@ -1,13 +1,15 @@
 name: Release
 
-# Builds, signs and publishes an APK when a tag like v3.1 is pushed.
+# Builds, signs and publishes an APK from a version tag.
 # One-time setup: Settings -> Environments -> "release" with secrets
 # KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
 # (use the same keystore as earlier releases, otherwise updates fail).
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,8 +22,50 @@ env:
   GRADLE_OPTS: -Dorg.gradle.daemon=false
 
 jobs:
+  tag-release:
+    name: Tag approved release
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'release: publish WarpTuner v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tag the merged commit and dispatch signing on the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          IFS= read -r SUBJECT <<< "$MERGE_MESSAGE"
+          TAG="v$VERSION"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$SUBJECT" != "release: publish WarpTuner $TAG" ]]; then
+            echo "::error::Release commit subject must match versionName"
+            exit 1
+          fi
+
+          REF="refs/tags/$TAG"
+          CURRENT_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" |
+            jq -r --arg ref "$REF" '.[] | select(.ref == $ref) | .object.sha')
+          if [[ -z "$CURRENT_SHA" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$REF" -f sha="$GITHUB_SHA" > /dev/null
+          elif [[ "$CURRENT_SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error::$TAG already points to another commit"
+            exit 1
+          fi
+
+          # A tag written with GITHUB_TOKEN does not fire the push workflow.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" -f ref="$TAG"
+
   release:
     name: Build signed release
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 30

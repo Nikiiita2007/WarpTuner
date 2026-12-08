@@ -63,7 +63,7 @@ internal fun I1FallbackControls(vm: MainViewModel, busy: Boolean) {
                     if (token.isNullOrBlank() || token != i1SelectionAccountToken(currentAccount)) {
                         throw I1SelectionException(I1SelectionProblem.ACCOUNT_CHANGED)
                     }
-                    val candidate = profileWithI1(vm.store.cfg, value)
+                    val candidate = I1Provider.Dynamic(listOf(value)).apply(vm.store.cfg, seed = 0)
                     if (validateConfig(candidate) != null) throw I1SelectionException(I1SelectionProblem.INVALID_CONFIG)
                     repository.save(currentAccount, value)
                     revision++

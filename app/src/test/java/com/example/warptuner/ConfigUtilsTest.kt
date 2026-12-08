@@ -20,6 +20,32 @@ class ConfigUtilsTest {
     private val plainCfg = "[Interface]\nPrivateKey = X\n\n[Peer]\nEndpoint = a:1"
 
     @Test
+    fun generationIsRepeatableAndStaticOutputMatchesExistingFormat() {
+        val params = ConfigParams(account, "I1 = <r 16>", "")
+        val expected = """
+            [Interface]
+            PrivateKey = PRIV
+            Address = 172.16.0.2/32, 2606:4700::2/128
+            DNS = 1.1.1.1, 1.0.0.1
+            MTU = 1280
+            I1 = <r 16>
+
+            [Peer]
+            PublicKey = PUB
+            AllowedIPs = 0.0.0.0/0, ::/0
+            Endpoint = engage.cloudflareclient.com:2408
+            PersistentKeepalive = 25
+        """.trimIndent() + "\n"
+        assertEquals(expected, ConfigGenerator().generate(params))
+        val dynamic = ConfigGenerator(I1Provider.Dynamic(listOf("<r 24>", "<r 32>")))
+        val generated = dynamic.generate(params, seed = 187)
+        assertEquals(generated, dynamic.generate(params, seed = 187))
+        val i1 = requireNotNull(profileI1(generated))
+        assertTrue(i1 in listOf("<r 24>", "<r 32>"))
+        assertEquals(expected.replace("<r 16>", i1), generated)
+    }
+
+    @Test
     fun buildConfig_containsAccountFieldsAndTrimmedTemplate() {
         val lines = buildConfig(account, "Jc = 8\n\n  Jmin = 55 \n", "").lines()
         assertTrue("PrivateKey = PRIV" in lines)

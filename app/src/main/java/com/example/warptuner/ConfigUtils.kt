@@ -19,29 +19,13 @@ internal class InvalidObfuscationTemplate : IllegalArgumentException(
     "В шаблоне разрешены только параметры обфускации AmneziaWG."
 )
 
-fun buildConfig(a: WarpAccount, template: String, endpointOverride: String): String = buildString {
-    val accountFields = listOf(a.privateKey, a.v4, a.v6, a.peerKey, a.endpoint, endpointOverride)
-    require(accountFields.none { value -> value.any { it == '\r' || it == '\n' } }) {
-        "Поля WARP-аккаунта и endpoint должны занимать по одной строке."
-    }
+internal fun validatedObfuscationLines(template: String): List<String> {
     val templateLines = template.lineSequence()
         .map { it.substringBefore('#').trim() }
         .filter { it.isNotEmpty() }
         .toList()
     if (templateLines.any { !isObfuscationField(it) }) throw InvalidObfuscationTemplate()
-
-    appendLine("[Interface]")
-    appendLine("PrivateKey = ${a.privateKey}")
-    appendLine("Address = ${a.v4}/32, ${a.v6}/128")
-    appendLine("DNS = 1.1.1.1, 1.0.0.1")
-    appendLine("MTU = 1280")
-    templateLines.forEach { appendLine(it) }
-    appendLine()
-    appendLine("[Peer]")
-    appendLine("PublicKey = ${a.peerKey}")
-    appendLine("AllowedIPs = 0.0.0.0/0, ::/0")
-    appendLine("Endpoint = ${endpointOverride.trim().ifBlank { a.endpoint }}")
-    appendLine("PersistentKeepalive = 25")
+    return templateLines
 }
 
 fun extractTemplate(conf: String): String {
@@ -123,7 +107,7 @@ fun applySplit(cfg: String, mode: String, appsCsv: String, ownPkg: String): Stri
     var done = false
     for (l in clean) {
         out += l
-        if (!done && l.trim().equals("[Interface]", ignoreCase = true)) {
+        if (!done && l.substringBefore('#').trim().equals("[Interface]", ignoreCase = true)) {
             out += "$key = ${apps.joinToString(", ")}"
             done = true
         }
@@ -132,6 +116,7 @@ fun applySplit(cfg: String, mode: String, appsCsv: String, ownPkg: String): Stri
 }
 
 fun validateConfig(raw: String): String? {
+    if (raw.length > CONFIG_CHAR_LIMIT) return "Конфиг превышает допустимый размер."
     val t = raw.trim()
     if (t.isEmpty()) return "Нечего импортировать: пусто."
     if (t.startsWith("vpn://")) {
@@ -140,18 +125,17 @@ fun validateConfig(raw: String): String? {
     return try {
         Config.parse(ByteArrayInputStream(t.toByteArray()))
         null
-    } catch (e: Throwable) {
-        "Конфиг не распознан: ${e.message}"
+    } catch (_: Exception) {
+        "Конфиг не распознан. Проверьте разделы и значения полей."
     }
 }
 
 fun tryImport(raw: String, store: Store): String? {
     validateConfig(raw)?.let { return it }
     try {
-        store.cfg = raw.trim()
+        store.importProfile(raw.trim())
     } catch (_: SecretStorageException) {
         return "Не удалось безопасно сохранить конфиг. Импорт отменён."
     }
-    store.account = ""
     return null
 }

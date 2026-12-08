@@ -112,6 +112,15 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 templateFileMessage = "Не удалось открыть выбор файла."
             }
         }) { Text("Загрузить шаблон из файла") }
+        TextButton(enabled = templateEditorEnabled, onClick = {
+            templateFileMessage = try {
+                vm.saveObfuscationTemplate(tpl)
+            } catch (e: InvalidObfuscationTemplate) {
+                e.message.orEmpty()
+            } catch (_: SecretStorageException) {
+                "Не удалось сохранить шаблон в защищённом хранилище."
+            }
+        }) { Text("Сохранить шаблон") }
         AnimatedNotice(templateFileMessage, Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
         Text("3. Endpoint (необязательно)", style = MaterialTheme.typography.titleMedium)
@@ -119,15 +128,9 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         ActionButton(enabled = templateEditorEnabled, onClick = {
             showRegistrationNotice = false
             msg = try {
-                when {
-                    store.account.isBlank() -> "Не сохранено: сначала создайте аккаунт."
-                    vm.applyConfigSettings(tpl, ep) -> "Шаблон и endpoint применены к конфигу аккаунта"
-                    else -> "Не сохранено: проверьте настройки конфига и дождитесь завершения операции."
-                }
+                vm.applyConfigSettings(tpl, ep)
             } catch (e: InvalidObfuscationTemplate) {
                 e.message.orEmpty()
-            } catch (_: SecretStorageException) {
-                "Не удалось безопасно сохранить конфиг. Введённые данные не изменены."
             }
         }) { Text("Сохранить и применить") }
         Spacer(Modifier.height(12.dp))

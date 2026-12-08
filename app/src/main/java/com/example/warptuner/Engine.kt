@@ -2,6 +2,9 @@ package com.example.warptuner
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import org.amnezia.awg.backend.GoBackend
 import org.amnezia.awg.backend.Tunnel
 import org.amnezia.awg.backend.TunnelActionHandler
@@ -10,6 +13,18 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+
+internal fun Context.activeVpnNetwork(): Network {
+    val cm = getSystemService(ConnectivityManager::class.java)
+    val network = cm.activeNetwork ?: throw IOException("VPN network unavailable")
+    if (cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) {
+        throw IOException("VPN route unavailable")
+    }
+    return network
+}
+
+internal fun URL.openProbeConnection(network: Network?): HttpURLConnection =
+    (if (network == null) openConnection() else network.openConnection(this)) as HttpURLConnection
 
 class SimpleTunnel(private val tunnelName: String) : Tunnel {
     override fun getName(): String = tunnelName
@@ -63,15 +78,18 @@ object Engine {
     fun down(ctx: Context): String = operations(ctx).down()
     fun state(ctx: Context): String = operations(ctx).state()
 
-    fun trace(): String {
+    fun trace(ctx: Context): String {
+        val route = if (state(ctx) == "UP") ctx.activeVpnNetwork() else null
         val c = URL("https://www.cloudflare.com/cdn-cgi/trace")
-            .openConnection() as HttpURLConnection
+            .openProbeConnection(route)
         c.connectTimeout = 8000
         c.readTimeout = 8000
+        c.instanceFollowRedirects = false
         c.useCaches = false
         val trace = try {
+            if (c.responseCode != 200) throw IOException("Trace unavailable")
             c.inputStream.bufferedReader().use { reader ->
-                reader.readText().lines()
+                reader.readBounded(16_384).lineSequence()
                     .filter { it.startsWith("warp=") || it.startsWith("ip=") || it.startsWith("loc=") }
                     .joinToString("\n")
             }.ifBlank { "Сервис trace не вернул диагностические поля." }
@@ -80,6 +98,6 @@ object Engine {
         } finally {
             c.disconnect()
         }
-        return trace + "\n\n" + downloadSpeedSummary()
+        return trace + "\n\n" + downloadSpeedSummary(route)
     }
 }

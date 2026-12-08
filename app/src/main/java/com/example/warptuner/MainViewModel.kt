@@ -36,7 +36,8 @@ data class MainUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val operation: ForegroundOperation? = null,
     val generatedWarpProfile: GeneratedWarpProfile? = null,
-    val exportingWarpProfile: Boolean = false
+    val exportingWarpProfile: Boolean = false,
+    val operationProgress: Float = 0f
 )
 
 class MainViewModel internal constructor(
@@ -75,8 +76,8 @@ class MainViewModel internal constructor(
     internal val warpExportToLaunch: StateFlow<String?> = _warpExportToLaunch.asStateFlow()
 
     init {
-        if (TuneState.ui.value.outcome == null && store.lastOutcome.isNotBlank()) {
-            outcomeFromJson(store.lastOutcome)?.let { o ->
+        if (TuneState.ui.value.outcome == null) {
+            store.lastOutcome.takeIf { it.isNotBlank() }?.let(::outcomeFromJson)?.let { o ->
                 TuneState.update { it.copy(outcome = o, status = "Последний результат") }
             }
         }
@@ -90,17 +91,23 @@ class MainViewModel internal constructor(
             notify("Туннель занят другой операцией. Повторите попытку.")
             return
         }
-        _state.update { it.copy(operation = operation, creating = operation == ForegroundOperation.REGISTERING) }
+        _state.update {
+            it.copy(
+                operation = operation,
+                creating = operation == ForegroundOperation.REGISTERING,
+                operationProgress = 0f
+            )
+        }
         val job = viewModelScope.launch {
             try {
                 block()
             } finally {
-                _state.update { it.copy(operation = null, creating = false) }
+                _state.update { it.copy(operation = null, creating = false, operationProgress = 0f) }
             }
         }
         // Completion also runs when the scope was cancelled before the body started.
         job.invokeOnCompletion {
-            _state.update { it.copy(operation = null, creating = false) }
+            _state.update { it.copy(operation = null, creating = false, operationProgress = 0f) }
             tunnelOperationCoordinator.release(token)
             operationGate.release()
         }
@@ -119,6 +126,9 @@ class MainViewModel internal constructor(
     fun finishOnboarding() { navigate(preferences.finishOnboarding()) }
     fun setCfg(cfg: String) { _state.update { it.copy(cfg = cfg) } }
     fun notify(message: String) { _state.update { it.copy(notice = message) } }
+    fun setOperationProgress(progress: Float) {
+        _state.update { it.copy(operationProgress = progress.coerceIn(0f, 1f)) }
+    }
 
     fun setWatch(on: Boolean) {
         if (operationGate.busy || TuneState.ui.value.running) return
@@ -257,7 +267,7 @@ class MainViewModel internal constructor(
     fun trace() = runOperation(ForegroundOperation.CHECKING) {
         try {
             notify("Проверяю соединение…")
-            notify(withContext(Dispatchers.IO) { Engine.trace() })
+            notify(withContext(Dispatchers.IO) { Engine.trace(ctx) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

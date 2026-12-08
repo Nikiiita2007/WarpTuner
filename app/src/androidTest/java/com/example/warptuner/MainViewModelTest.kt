@@ -48,4 +48,31 @@ class MainViewModelTest {
         assertEquals(selected, settings.tuneMode)
         assertEquals(selected, createViewModel(settings).state.value.tuneMode)
     }
+
+    @Test
+    fun savedSettingsSurviveReopeningWithManualOrInvalidAccount() {
+        val settings = MemorySettings()
+        val vm = createViewModel(settings)
+        val store = vm.store
+        val oldAccount = store.account
+        val oldConfig = store.cfg
+        val oldTemplate = store.template
+        val oldEndpoint = store.endpoint
+        try {
+            store.cfg = "previous config"
+            for (account in listOf("", "{broken")) {
+                store.account = account
+                store.saveConfigSettings("", "")
+                vm.applyConfigSettings("Jc = 4", " 192.0.2.1:2408 ")
+                val reopened = createViewModel(settings)
+                assertEquals("Jc = 4", reopened.store.template)
+                assertEquals("192.0.2.1:2408", reopened.store.endpoint)
+                assertEquals("previous config", reopened.state.value.cfg)
+            }
+        } finally {
+            store.account = oldAccount
+            store.cfg = oldConfig
+            store.saveConfigSettings(oldTemplate, oldEndpoint)
+        }
+    }
 }

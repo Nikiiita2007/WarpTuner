@@ -30,4 +30,4 @@ Requirements: JDK 17+ (CI uses 21), Android SDK with platform 37.
 
 ## Releases
 
-Releases are built only by CI: bump `versionCode` / `versionName` in `app/build.gradle.kts`, update `CHANGELOG.md`, merge, then push a tag `vX.Y` matching `versionName`. The release workflow signs the APK and publishes checksums. Signing keys never live in the repository.
+Releases are built only by CI. Bump `versionCode` / `versionName` in `app/build.gradle.kts` and update `CHANGELOG.md`. After the release PR passes its checks, squash-merge it with the commit subject `release: publish WarpTuner vX.Y.Z` to tag the merged commit. Pushing a matching version tag after merging also works. The release workflow signs the APK and publishes checksums. Signing keys never live in the repository.
