@@ -21,17 +21,20 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private companion object {
         const val WARP_EXPORT_FILENAME = "warp_export_filename"
+        const val WARP_EXPORT_REQUEST = "warp_config_export"
     }
 
     private val vm: MainViewModel by viewModels { MainViewModel.factory(application) }
     private var pendingWarpExportFilename: String? = null
     // The document provider uses the MIME type to preserve the .conf extension.
-    private val createWarpDocument = registerForActivityResult(
+    private val createWarpDocument = activityResultRegistry.register(
+        WARP_EXPORT_REQUEST,
+        this,
         ActivityResultContracts.CreateDocument(
             MimeTypeMap.getSingleton().getMimeTypeFromExtension("conf") ?: "application/octet-stream"
         )
     ) { uri ->
-        val filename = pendingWarpExportFilename ?: return@registerForActivityResult
+        val filename = pendingWarpExportFilename ?: return@register
         pendingWarpExportFilename = null
         vm.completeWarpConfigExport(filename, uri)
     }
