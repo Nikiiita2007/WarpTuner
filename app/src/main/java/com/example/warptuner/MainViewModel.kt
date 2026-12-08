@@ -2,6 +2,7 @@ package com.example.warptuner
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -11,15 +12,19 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import java.io.IOException
 
-enum class AppScreen { ONBOARDING, MAIN, SETTINGS, APPS }
-enum class ForegroundOperation { REGISTERING, CONNECTING, DISCONNECTING, CHECKING }
+enum class AppScreen { ONBOARDING, MAIN, SETTINGS, APPS, WARP_CONFIG }
+enum class ForegroundOperation { REGISTERING, CONNECTING, DISCONNECTING, CHECKING, GENERATING_CONFIG, SAVING_CONFIG }
 
 data class MainUiState(
     val screen: AppScreen,
@@ -29,7 +34,9 @@ data class MainUiState(
     val watchOn: Boolean = true,
     val tuneMode: String = TuneMode.NORMAL.name,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val operation: ForegroundOperation? = null
+    val operation: ForegroundOperation? = null,
+    val generatedWarpProfile: GeneratedWarpProfile? = null,
+    val exportingWarpProfile: Boolean = false
 )
 
 class MainViewModel internal constructor(
@@ -54,6 +61,7 @@ class MainViewModel internal constructor(
     private val ctx: Application get() = getApplication()
     private val operationGate = ForegroundOperationGate()
     private val themePreference = ThemePreference(app)
+    private var generatorAccount: WarpAccount? = null
     private val _state = MutableStateFlow(
         MainUiState(
             screen = preferences.initialScreen,
@@ -97,7 +105,17 @@ class MainViewModel internal constructor(
         }
     }
 
-    fun navigate(screen: AppScreen) { _state.update { it.copy(screen = screen) } }
+    fun navigate(screen: AppScreen) {
+        if (screen != AppScreen.WARP_CONFIG) generatorAccount = null
+        _state.update {
+            when {
+                screen == AppScreen.WARP_CONFIG && it.screen != screen -> it.copy(screen = screen, notice = "")
+                screen != AppScreen.WARP_CONFIG && it.screen == AppScreen.WARP_CONFIG ->
+                    it.copy(screen = screen, generatedWarpProfile = null, notice = "")
+                else -> it.copy(screen = screen)
+            }
+        }
+    }
     fun finishOnboarding() { navigate(preferences.finishOnboarding()) }
     fun setCfg(cfg: String) { _state.update { it.copy(cfg = cfg) } }
     fun notify(message: String) { _state.update { it.copy(notice = message) } }
@@ -129,6 +147,63 @@ class MainViewModel internal constructor(
             throw e
         } catch (e: Exception) {
             notify(friendlyError(e))
+        }
+    }
+
+    fun generateWarpConfig(format: WarpConfigFormat) = runOperation(ForegroundOperation.GENERATING_CONFIG) {
+        notify("Готовлю профиль WARP…")
+        try {
+            val account = generatorAccount ?: withContext(Dispatchers.IO) {
+                store.account.takeIf { it.isNotBlank() }?.let(::decodeWarpAccount) ?: registerWarpAccount()
+            }.also { generatorAccount = it }
+            val profile = withContext(Dispatchers.IO) {
+                generateWarpProfile(account, format, store.template, store.endpoint)
+            }
+            _state.update { it.copy(generatedWarpProfile = profile, notice = "Профиль ${format.label} готов.") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: JSONException) {
+            notify("Не удалось прочитать данные сохранённого WARP-аккаунта.")
+        } catch (_: IllegalArgumentException) {
+            notify("Не удалось собрать профиль. Проверьте endpoint и шаблон в настройках.")
+        } catch (e: Exception) {
+            notify(friendlyError(e))
+        }
+    }
+
+    fun saveGeneratedWarpConfig() = runOperation(ForegroundOperation.SAVING_CONFIG) {
+        val profile = state.value.generatedWarpProfile ?: return@runOperation
+        notify("Сохраняю профиль…")
+        try {
+            withContext(Dispatchers.IO) {
+                val context = currentCoroutineContext()
+                store.saveRegistration(profile.account.encode(), profile.config) { context.ensureActive() }
+            }
+            _state.update { it.copy(cfg = profile.config, notice = "Профиль сохранён для следующего подключения.") }
+        } catch (_: SecretStorageException) {
+            notify("Не удалось безопасно сохранить профиль WARP.")
+        }
+    }
+
+    fun exportGeneratedWarpConfig(uri: Uri) {
+        val profile = state.value.generatedWarpProfile ?: return
+        if (state.value.exportingWarpProfile) return
+        _state.update { it.copy(exportingWarpProfile = true, notice = "Сохраняю файл…") }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val stream = ctx.contentResolver.openOutputStream(uri, "wt")
+                        ?: throw IOException()
+                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(profile.config) }
+                }
+                notify("Файл .conf сохранён.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                notify("Не удалось записать файл .conf. Выберите другое место и повторите попытку.")
+            } finally {
+                _state.update { it.copy(exportingWarpProfile = false) }
+            }
         }
     }
 

@@ -45,6 +45,7 @@ fun AppNav(vm: MainViewModel) {
             AppScreen.ONBOARDING -> OnboardingScreen(onDone = { vm.finishOnboarding() })
             AppScreen.SETTINGS -> SettingsScreen(vm = vm, onBack = { vm.navigate(AppScreen.MAIN) })
             AppScreen.APPS -> AppsScreen(vm.store, onBack = { vm.navigate(AppScreen.MAIN) })
+            AppScreen.WARP_CONFIG -> WarpConfigScreen(vm, onBack = { vm.navigate(AppScreen.MAIN) })
             AppScreen.MAIN -> MainScreen(vm)
         }
     }
@@ -116,17 +117,17 @@ fun MainScreen(vm: MainViewModel) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text("Конфиг ещё не создан", style = MaterialTheme.typography.titleMedium)
-                    Text("Приложение может зарегистрировать бесплатный WARP-аккаунт, если сервис регистрации доступен в вашей сети. Вставить готовый конфиг можно в настройках.")
-                    ActionButton(enabled = !busy, onClick = { vm.createAccount() }) { Text("Создать автоматически") }
+                    Text("Создайте профиль WARP или импортируйте готовый конфиг.")
+                    ActionButton(enabled = !busy, onClick = { vm.navigate(AppScreen.WARP_CONFIG) }) { Text("Генератор WARP") }
                     if (!busy) {
                         Spacer(Modifier.height(8.dp))
-                        Text("или импортируйте готовый конфиг:")
                         ImportButtons(store, onDone = { vm.setCfg(it) }, onMsg = { vm.notify(it) })
                     }
                 }
             }
         } else {
             Text(if (store.account.isNotBlank()) "Конфиг: создан приложением (WARP-аккаунт)" else "Конфиг: импортирован или введён вручную")
+            TextButton(enabled = !busy, onClick = { vm.navigate(AppScreen.WARP_CONFIG) }) { Text("Генератор WARP") }
         }
         if (state.operation != null || pending != null) {
             val operationLabel = if (pending != null) "Ожидание разрешения VPN…" else when (state.operation) {
@@ -134,6 +135,8 @@ fun MainScreen(vm: MainViewModel) {
                 ForegroundOperation.CONNECTING -> "Подключение и проверка соединения…"
                 ForegroundOperation.DISCONNECTING -> "Отключение туннеля…"
                 ForegroundOperation.CHECKING -> "Проверка соединения…"
+                ForegroundOperation.GENERATING_CONFIG -> "Генерация профиля WARP…"
+                ForegroundOperation.SAVING_CONFIG -> "Сохранение профиля WARP…"
                 null -> ""
             }
             Text(operationLabel, style = MaterialTheme.typography.bodyMedium)

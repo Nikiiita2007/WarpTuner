@@ -34,7 +34,7 @@ fun extractTemplate(conf: String): String {
     return out.joinToString("\n")
 }
 
-private fun checkedConfig(account: WarpAccount, template: String, endpoint: String): String {
+internal fun checkedConfig(account: WarpAccount, template: String, endpoint: String): String {
     require(endpoint.none { it == '\r' || it == '\n' }) { "Endpoint должен занимать одну строку." }
     val config = buildConfig(account, template, endpoint.trim())
     require(validateConfig(config) == null) { "Сгенерирован некорректный конфиг. Проверьте шаблон и endpoint." }
@@ -45,8 +45,7 @@ fun rebuildConfig(store: Store): String? {
     val account = store.account
     if (account.isBlank()) return null
     val a = try {
-        val j = JSONObject(account)
-        WarpAccount(j.getString("priv"), j.getString("v4"), j.getString("v6"), j.getString("pub"), j.getString("ep"))
+        decodeWarpAccount(account)
     } catch (_: JSONException) {
         return null
     }
@@ -59,6 +58,19 @@ fun rebuildConfig(store: Store): String? {
     return config
 }
 
+internal fun decodeWarpAccount(encoded: String): WarpAccount {
+    val json = JSONObject(encoded)
+    return WarpAccount(
+        json.getString("priv"), json.getString("v4"), json.getString("v6"),
+        json.getString("pub"), json.getString("ep")
+    )
+}
+
+internal fun WarpAccount.encode(): String = JSONObject()
+    .put("priv", privateKey).put("v4", v4).put("v6", v6)
+    .put("pub", peerKey).put("ep", endpoint)
+    .toString()
+
 fun createAccount(store: Store): String = createAccount(store) {}
 
 internal fun createAccount(store: Store, checkActive: () -> Unit): String {
@@ -66,12 +78,7 @@ internal fun createAccount(store: Store, checkActive: () -> Unit): String {
     val a = WarpApi.registerCheckingCancellation(checkActive)
     checkActive()
     val config = checkedConfig(a, store.template, store.endpoint)
-    val account = JSONObject()
-        .put("priv", a.privateKey).put("v4", a.v4).put("v6", a.v6)
-        .put("pub", a.peerKey).put("ep", a.endpoint)
-        .toString()
-    checkActive()
-    store.saveRegistration(account, config, checkActive)
+    store.saveRegistration(a.encode(), config, checkActive)
     return config
 }
 

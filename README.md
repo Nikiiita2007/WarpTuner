@@ -15,7 +15,8 @@ Signed APKs are published in [Releases](https://github.com/Nikiiita2007/WarpTune
 
 ## Features
 
-- Registers a free WARP device through Cloudflare's client API; if the API is unreachable, retries through an already saved config.
+- Generates WARP profiles for WireGuard and AmneziaWG. Reuses a saved account or registers a free device through Cloudflare's client API.
+- Exports generated profiles as `.conf` files and lets you choose when to apply them in WarpTuner.
 - Background tuning (foreground service, notification with a Stop button) that survives minimizing the app; the last result is persisted.
 - Search over `Jc/Jmin/Jmax` (random sampling, then mutation of the best candidates) with a repeated measurement of the finalists and of the user's current config.
 - Endpoint comparison with paired measurements (reference config vs. candidate, same round) to cancel Wi-Fi drift.
@@ -79,6 +80,8 @@ Requirements: Android Studio (recent stable), JDK 17 or newer (CI uses JDK 21), 
 2. Let Gradle sync finish (see `app/build.gradle.kts` for dependencies).
 3. Run the `app` configuration on a device (USB debugging) or build a debug APK with `./gradlew assembleDebug`.
 4. Run unit tests with `./gradlew testDebugUnitTest`.
+
+Open **Генератор WARP** on the main screen. Select a format and tap **Сгенерировать .conf**. Use **Использовать в WarpTuner** to save the profile for your next connection or **Сохранить .conf в файл** to export it. The exported file contains your private key. Initial registration requires access to the Cloudflare API.
 
 Release signing keys are never stored in the repository. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development workflow and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 

@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,6 +36,28 @@ class ConfigUtilsTest {
         val lines = buildConfig(account, "", "9.9.9.9:4198").lines()
         assertTrue("Endpoint = 9.9.9.9:4198" in lines)
         assertFalse("Endpoint = engage.cloudflareclient.com:2408" in lines)
+    }
+
+    @Test
+    fun generateWarpProfileUsesTheSameAccountInBothFormats() {
+        val key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+        val registered = account.copy(privateKey = key, peerKey = key)
+        val endpoint = "192.0.2.1:2408"
+        val wireGuard = generateWarpProfile(registered, WarpConfigFormat.WIREGUARD, DEFAULT_TEMPLATE, endpoint)
+        val amnezia = generateWarpProfile(registered, WarpConfigFormat.AMNEZIA_WG, DEFAULT_TEMPLATE, endpoint)
+
+        assertEquals(buildConfig(registered, "", endpoint), wireGuard.config)
+        assertEquals(buildConfig(registered, DEFAULT_TEMPLATE, endpoint), amnezia.config)
+        assertEquals(registered, decodeWarpAccount(registered.encode()))
+        assertEquals("warp-wireguard.conf", wireGuard.format.filename)
+        assertEquals("warp-amneziawg.conf", amnezia.format.filename)
+    }
+
+    @Test
+    fun generateWarpProfileRejectsMultilineEndpoint() {
+        assertThrows(IllegalArgumentException::class.java) {
+            generateWarpProfile(account, WarpConfigFormat.WIREGUARD, "", "192.0.2.1:2408\nEndpoint = 192.0.2.2:2408")
+        }
     }
 
     @Test

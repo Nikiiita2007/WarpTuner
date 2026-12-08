@@ -40,35 +40,39 @@ private val registrationDeadline = ThreadLocal<RegistrationDeadline>()
 
 internal class RegistrationNetworkException(message: String) : RuntimeException(message)
 
-private suspend fun createOnRoute(store: Store, route: String, deadline: RegistrationDeadline): String {
-    val context = currentCoroutineContext()
-    context.ensureActive()
-    deadline.check()
-    return withRegistrationCancellation(deadline) {
-        val previous = registrationRoute.get()
-        val previousDeadline = registrationDeadline.get()
-        registrationRoute.set(route)
-        registrationDeadline.set(deadline)
-        try {
-            createAccount(store) {
-                context.ensureActive()
-                deadline.check()
+private suspend fun <T> onRegistrationRoute(
+    register: (checkActive: () -> Unit) -> T
+): T {
+    val deadline = RegistrationDeadline(REGISTRATION_BUDGET_MS)
+    return withContext(Dispatchers.IO) {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        deadline.check()
+        withRegistrationCancellation(deadline) {
+            val previous = registrationRoute.get()
+            val previousDeadline = registrationDeadline.get()
+            registrationRoute.set("direct")
+            registrationDeadline.set(deadline)
+            try {
+                register {
+                    context.ensureActive()
+                    deadline.check()
+                }
+            } finally {
+                if (previous == null) registrationRoute.remove() else registrationRoute.set(previous)
+                if (previousDeadline == null) registrationDeadline.remove() else registrationDeadline.set(previousDeadline)
             }
-        } finally {
-            if (previous == null) registrationRoute.remove() else registrationRoute.set(previous)
-            if (previousDeadline == null) registrationDeadline.remove() else registrationDeadline.set(previousDeadline)
         }
     }
 }
 
 /** Uses existing default routing; never starts or stops a tunnel for registration. */
 @Suppress("UNUSED_PARAMETER")
-suspend fun createAccountSmart(ctx: Context, store: Store): String {
-    val deadline = RegistrationDeadline(REGISTRATION_BUDGET_MS)
-    // Automatic saved-tunnel fallback is disabled until exclusive ownership exists.
-    // In particular, a network error must not replace or stop another operation's VPN.
-    return withContext(Dispatchers.IO) { createOnRoute(store, "direct", deadline) }
-}
+suspend fun createAccountSmart(ctx: Context, store: Store): String =
+    onRegistrationRoute { checkActive -> createAccount(store, checkActive) }
+
+internal suspend fun registerWarpAccount(): WarpAccount =
+    onRegistrationRoute(WarpApi::registerCheckingCancellation)
 
 internal class SecretStorageException :
     IllegalStateException("Не удалось зашифровать данные для сохранения")
