@@ -5,38 +5,58 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
+private val obfuscationFields = setOf(
+    "jc", "jmin", "jmax",
+    "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4",
+    "i1", "i2", "i3", "i4", "i5",
+    "j1", "j2", "j3", "itime"
+)
+
+private fun isObfuscationField(line: String): Boolean =
+    line.substringBefore('=', "").trim().lowercase() in obfuscationFields
+
+internal class InvalidObfuscationTemplate : IllegalArgumentException(
+    "В шаблоне разрешены только параметры обфускации AmneziaWG."
+)
+
 fun buildConfig(a: WarpAccount, template: String, endpointOverride: String): String = buildString {
+    val accountFields = listOf(a.privateKey, a.v4, a.v6, a.peerKey, a.endpoint, endpointOverride)
+    require(accountFields.none { value -> value.any { it == '\r' || it == '\n' } }) {
+        "Поля WARP-аккаунта и endpoint должны занимать по одной строке."
+    }
+    val templateLines = template.lineSequence()
+        .map { it.substringBefore('#').trim() }
+        .filter { it.isNotEmpty() }
+        .toList()
+    if (templateLines.any { !isObfuscationField(it) }) throw InvalidObfuscationTemplate()
+
     appendLine("[Interface]")
     appendLine("PrivateKey = ${a.privateKey}")
     appendLine("Address = ${a.v4}/32, ${a.v6}/128")
     appendLine("DNS = 1.1.1.1, 1.0.0.1")
     appendLine("MTU = 1280")
-    template.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { appendLine(it) }
+    templateLines.forEach { appendLine(it) }
     appendLine()
     appendLine("[Peer]")
     appendLine("PublicKey = ${a.peerKey}")
     appendLine("AllowedIPs = 0.0.0.0/0, ::/0")
-    appendLine("Endpoint = ${endpointOverride.ifBlank { a.endpoint }}")
+    appendLine("Endpoint = ${endpointOverride.trim().ifBlank { a.endpoint }}")
     appendLine("PersistentKeepalive = 25")
 }
 
 fun extractTemplate(conf: String): String {
-    val skip = setOf("privatekey", "address", "dns", "mtu")
     var inIface = false
     val out = mutableListOf<String>()
     for (raw in conf.lines()) {
-        val l = raw.trim()
+        val l = raw.substringBefore('#').trim()
         if (l.startsWith("[")) { inIface = l.equals("[Interface]", true); continue }
-        if (!inIface || l.isEmpty()) continue
-        if (l.substringBefore("=").trim().lowercase() in skip) continue
-        out += l
+        if (inIface && isObfuscationField(l)) out += l
     }
     return out.joinToString("\n")
 }
 
 internal fun checkedConfig(account: WarpAccount, template: String, endpoint: String): String {
-    require(endpoint.none { it == '\r' || it == '\n' }) { "Endpoint должен занимать одну строку." }
-    val config = buildConfig(account, template, endpoint.trim())
+    val config = buildConfig(account, template, endpoint)
     require(validateConfig(config) == null) { "Сгенерирован некорректный конфиг. Проверьте шаблон и endpoint." }
     return config
 }

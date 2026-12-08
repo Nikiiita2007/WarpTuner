@@ -64,7 +64,7 @@ fun MainScreen(vm: MainViewModel) {
     var showHelp by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
     val running = ui.running
-    val busy = running || state.operation != null || pending != null
+    val busy = running || state.operation != null || state.exportingWarpProfile || pending != null
     val best = ui.outcome?.ranked?.firstOrNull()
     val baseline = ui.outcome?.baseline
     val cfg = state.cfg

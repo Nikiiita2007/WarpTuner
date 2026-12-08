@@ -59,6 +59,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     vm.applyConfigSettings(tpl, ep) -> "Шаблон и endpoint применены к конфигу аккаунта"
                     else -> "Не сохранено: проверьте настройки конфига и дождитесь завершения операции."
                 }
+            } catch (e: InvalidObfuscationTemplate) {
+                e.message.orEmpty()
             } catch (_: SecretStorageException) {
                 "Не удалось безопасно сохранить конфиг. Введённые данные не изменены."
             }

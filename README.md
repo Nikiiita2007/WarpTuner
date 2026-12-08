@@ -81,7 +81,7 @@ Requirements: Android Studio (recent stable), JDK 17 or newer (CI uses JDK 21), 
 3. Run the `app` configuration on a device (USB debugging) or build a debug APK with `./gradlew assembleDebug`.
 4. Run unit tests with `./gradlew testDebugUnitTest`.
 
-Open **Генератор WARP** on the main screen. Select a format and tap **Сгенерировать .conf**. Use **Использовать в WarpTuner** to save the profile for your next connection or **Сохранить .conf в файл** to export it. The exported file contains your private key. Initial registration requires access to the Cloudflare API.
+Open **Генератор WARP** on the main screen. Select a format and tap **Сгенерировать .conf**. Use **Использовать в WarpTuner** to save the profile for your next connection or **Сохранить .conf в файл** to export it. A newly registered account is stored separately so you can generate another profile without replacing your current one. The exported file contains your private key. Initial registration requires access to the Cloudflare API.
 
 Release signing keys are never stored in the repository. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development workflow and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 

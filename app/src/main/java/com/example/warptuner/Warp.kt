@@ -77,6 +77,8 @@ internal suspend fun registerWarpAccount(): WarpAccount =
 internal class SecretStorageException :
     IllegalStateException("Не удалось зашифровать данные для сохранения")
 
+private val warpExportDraftLock = Any()
+
 class Store internal constructor(
     ctx: Context,
     private val codec: SecretCodec,
@@ -107,12 +109,43 @@ class Store internal constructor(
 
     private fun putSecret(k: String, v: String) {
         if (v.isEmpty()) return put(k, "")
-        val enc = try {
-            codec.encrypt(v)
-        } catch (_: Exception) {
-            throw SecretStorageException()
+        put(k, encryptSecret(v))
+    }
+
+    private fun encryptSecret(value: String): String = try {
+        codec.encrypt(value)
+    } catch (_: Exception) {
+        throw SecretStorageException()
+    }
+
+    internal val generatorAccount: String
+        get() = codec.decrypt(s("generator_account")).orEmpty()
+
+    internal fun saveGeneratorAccount(account: String) {
+        val encrypted = encryptSecret(account)
+        if (!p.edit().putString("generator_account", encrypted).commit()) throw SecretStorageException()
+    }
+
+    internal fun saveWarpExportDraft(filename: String, config: String) = synchronized(warpExportDraftLock) {
+        val encrypted = encryptSecret(config)
+        val saved = p.edit()
+            .putString("warp_export_filename", filename)
+            .putString("warp_export_config", encrypted)
+            .commit()
+        if (!saved) throw SecretStorageException()
+    }
+
+    internal fun readWarpExportDraft(filename: String): String? = synchronized(warpExportDraftLock) {
+        if (s("warp_export_filename") != filename) return null
+        codec.decrypt(s("warp_export_config"))
+    }
+
+    internal fun clearWarpExportDraft(filename: String) {
+        synchronized(warpExportDraftLock) {
+            if (s("warp_export_filename") == filename) {
+                p.edit().remove("warp_export_filename").remove("warp_export_config").commit()
+            }
         }
-        put(k, enc)
     }
 
     /**

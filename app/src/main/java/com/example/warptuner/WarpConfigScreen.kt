@@ -1,9 +1,6 @@
 package com.example.warptuner
 
-import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -34,24 +30,13 @@ fun WarpConfigScreen(vm: MainViewModel, onBack: () -> Unit) {
     val state by vm.state.collectAsState()
     val tuning by TuneState.ui.collectAsState()
     var formatName by rememberSaveable { mutableStateOf(WarpConfigFormat.AMNEZIA_WG.name) }
-    var pickingFile by rememberSaveable { mutableStateOf(false) }
     var confirmReplace by rememberSaveable { mutableStateOf(false) }
     val format = WarpConfigFormat.valueOf(formatName)
     val profile = state.generatedWarpProfile?.takeIf { it.format == format }
     val working = state.operation != null || state.exportingWarpProfile
-    val busy = working || pickingFile || tuning.running
-    // Match the system's MIME mapping so a document provider can keep the .conf extension.
-    val configMimeType = remember {
-        MimeTypeMap.getSingleton().getMimeTypeFromExtension("conf") ?: "application/octet-stream"
-    }
-    val createDocument = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(configMimeType)
-    ) { uri ->
-        pickingFile = false
-        if (uri != null) vm.exportGeneratedWarpConfig(uri)
-    }
+    val busy = working || tuning.running
 
-    BackHandler { if (!working && !pickingFile) onBack() }
+    BackHandler { if (!working) onBack() }
 
     if (confirmReplace) {
         AlertDialog(
@@ -74,9 +59,9 @@ fun WarpConfigScreen(vm: MainViewModel, onBack: () -> Unit) {
         modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        TextButton(enabled = !working && !pickingFile, onClick = onBack) { Text("← Назад") }
+        TextButton(enabled = !working, onClick = onBack) { Text("← Назад") }
         Text("Генератор WARP", style = MaterialTheme.typography.headlineSmall)
-        Text("Использует сохранённый WARP-аккаунт или регистрирует новое устройство в Cloudflare.")
+        Text("Если аккаунта ещё нет, приложение зарегистрирует его в Cloudflare и сохранит для повторной генерации.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             WarpConfigFormat.entries.forEach { option ->
                 FilterChip(
@@ -107,15 +92,7 @@ fun WarpConfigScreen(vm: MainViewModel, onBack: () -> Unit) {
             OutlinedButton(
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    pickingFile = true
-                    try {
-                        createDocument.launch(profile.format.filename)
-                    } catch (_: Exception) {
-                        pickingFile = false
-                        vm.notify("Не удалось открыть окно сохранения файла.")
-                    }
-                }
+                onClick = { vm.prepareWarpConfigExport() }
             ) { Text("Сохранить .conf в файл") }
         }
     }

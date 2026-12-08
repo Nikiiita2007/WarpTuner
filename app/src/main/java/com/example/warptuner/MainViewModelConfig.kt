@@ -9,13 +9,16 @@ internal fun MainViewModel.configEditingBlocked(): Boolean =
 internal fun MainViewModel.applyConfigSettings(template: String, endpoint: String): Boolean {
     if (configEditingBlocked()) return false
     val account = store.account
-    if (account.isBlank() || endpoint.any { it == '\r' || it == '\n' }) return false
+    if (account.isBlank()) return false
     val candidate = try {
-        buildConfig(decodeWarpAccount(account), template, endpoint.trim())
+        checkedConfig(decodeWarpAccount(account), template, endpoint)
     } catch (_: JSONException) {
         return false
+    } catch (e: InvalidObfuscationTemplate) {
+        throw e
+    } catch (_: IllegalArgumentException) {
+        return false
     }
-    if (validateConfig(candidate) != null) return false
     store.cfg = candidate
     store.template = template
     store.endpoint = endpoint.trim()

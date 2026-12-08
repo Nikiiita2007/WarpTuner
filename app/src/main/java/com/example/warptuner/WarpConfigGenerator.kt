@@ -1,8 +1,13 @@
 package com.example.warptuner
 
-enum class WarpConfigFormat(val label: String, val filename: String) {
-    AMNEZIA_WG("AmneziaWG", "warp-amneziawg.conf"),
-    WIREGUARD("WireGuard", "warp-wireguard.conf")
+import java.util.UUID
+
+enum class WarpConfigFormat(val label: String, private val filenamePrefix: String) {
+    AMNEZIA_WG("AmneziaWG", "warp-amneziawg"),
+    WIREGUARD("WireGuard", "warp-wireguard");
+
+    internal fun newFilename(): String =
+        "$filenamePrefix-${UUID.randomUUID().toString().replace("-", "").take(12)}.conf"
 }
 
 class GeneratedWarpProfile internal constructor(
@@ -10,6 +15,15 @@ class GeneratedWarpProfile internal constructor(
     val format: WarpConfigFormat,
     val config: String
 )
+
+internal suspend fun Store.warpAccountForGeneration(register: suspend () -> WarpAccount): WarpAccount {
+    val saved = account.ifBlank { generatorAccount }
+    if (saved.isNotBlank()) return decodeWarpAccount(saved)
+    return register().also {
+        checkedConfig(it, "", "")
+        saveGeneratorAccount(it.encode())
+    }
+}
 
 internal fun generateWarpProfile(
     account: WarpAccount,

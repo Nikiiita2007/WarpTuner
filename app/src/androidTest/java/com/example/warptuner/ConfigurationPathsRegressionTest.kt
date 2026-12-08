@@ -84,6 +84,19 @@ class ConfigurationPathsRegressionTest {
         assertTrue(reloaded.cfg.contains("Endpoint = 192.0.2.1:2408"))
     }
 
+    @Test fun settingsRejectUnsupportedTemplateWithoutRewritingTheProfile() {
+        val original = buildConfig(account, DEFAULT_TEMPLATE, "")
+        store.saveRegistration(account.encode(), original) {}
+        val originalTemplate = store.template
+
+        assertThrows(InvalidObfuscationTemplate::class.java) {
+            vm.applyConfigSettings("DNS = 192.0.2.1", "192.0.2.2:2408")
+        }
+
+        assertEquals(original, store.cfg)
+        assertEquals(originalTemplate, store.template)
+    }
+
     @Test fun generatorReusesTheAccountAndSavesOnlyAfterExplicitApply() {
         val original = buildConfig(account, DEFAULT_TEMPLATE, "192.0.2.2:2408")
         val encodedAccount = account.encode()

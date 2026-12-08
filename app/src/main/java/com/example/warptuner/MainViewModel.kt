@@ -61,7 +61,6 @@ class MainViewModel internal constructor(
     private val ctx: Application get() = getApplication()
     private val operationGate = ForegroundOperationGate()
     private val themePreference = ThemePreference(app)
-    private var generatorAccount: WarpAccount? = null
     private val _state = MutableStateFlow(
         MainUiState(
             screen = preferences.initialScreen,
@@ -72,6 +71,8 @@ class MainViewModel internal constructor(
         )
     )
     val state: StateFlow<MainUiState> = _state.asStateFlow()
+    private val _warpExportToLaunch = MutableStateFlow<String?>(null)
+    internal val warpExportToLaunch: StateFlow<String?> = _warpExportToLaunch.asStateFlow()
 
     init {
         if (TuneState.ui.value.outcome == null && store.lastOutcome.isNotBlank()) {
@@ -106,7 +107,6 @@ class MainViewModel internal constructor(
     }
 
     fun navigate(screen: AppScreen) {
-        if (screen != AppScreen.WARP_CONFIG) generatorAccount = null
         _state.update {
             when {
                 screen == AppScreen.WARP_CONFIG && it.screen != screen -> it.copy(screen = screen, notice = "")
@@ -153,10 +153,8 @@ class MainViewModel internal constructor(
     fun generateWarpConfig(format: WarpConfigFormat) = runOperation(ForegroundOperation.GENERATING_CONFIG) {
         notify("Готовлю профиль WARP…")
         try {
-            val account = generatorAccount ?: withContext(Dispatchers.IO) {
-                store.account.takeIf { it.isNotBlank() }?.let(::decodeWarpAccount) ?: registerWarpAccount()
-            }.also { generatorAccount = it }
             val profile = withContext(Dispatchers.IO) {
+                val account = store.warpAccountForGeneration(::registerWarpAccount)
                 generateWarpProfile(account, format, store.template, store.endpoint)
             }
             _state.update { it.copy(generatedWarpProfile = profile, notice = "Профиль ${format.label} готов.") }
@@ -164,6 +162,8 @@ class MainViewModel internal constructor(
             throw e
         } catch (_: JSONException) {
             notify("Не удалось прочитать данные сохранённого WARP-аккаунта.")
+        } catch (e: InvalidObfuscationTemplate) {
+            notify(e.message.orEmpty())
         } catch (_: IllegalArgumentException) {
             notify("Не удалось собрать профиль. Проверьте endpoint и шаблон в настройках.")
         } catch (e: Exception) {
@@ -185,25 +185,56 @@ class MainViewModel internal constructor(
         }
     }
 
-    fun exportGeneratedWarpConfig(uri: Uri) {
+    fun prepareWarpConfigExport() {
         val profile = state.value.generatedWarpProfile ?: return
         if (state.value.exportingWarpProfile) return
-        _state.update { it.copy(exportingWarpProfile = true, notice = "Сохраняю файл…") }
+        val filename = profile.format.newFilename()
+        restoreWarpConfigExport()
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    val stream = ctx.contentResolver.openOutputStream(uri, "wt")
-                        ?: throw IOException()
-                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(profile.config) }
+                withContext(Dispatchers.IO) { store.saveWarpExportDraft(filename, profile.config) }
+                _warpExportToLaunch.value = filename
+            } catch (_: SecretStorageException) {
+                _state.update {
+                    it.copy(exportingWarpProfile = false, notice = "Не удалось безопасно подготовить файл к экспорту.")
                 }
-                notify("Файл .conf сохранён.")
+            }
+        }
+    }
+
+    internal fun takeWarpExportLaunch(filename: String): Boolean =
+        _warpExportToLaunch.compareAndSet(filename, null)
+
+    internal fun restoreWarpConfigExport() {
+        _state.update { it.copy(exportingWarpProfile = true, notice = "Выберите место для файла .conf.") }
+    }
+
+    internal fun completeWarpConfigExport(
+        filename: String,
+        uri: Uri?,
+        cancelledMessage: String = "Сохранение файла отменено."
+    ) {
+        _state.update { it.copy(exportingWarpProfile = true, notice = "Сохраняю файл…") }
+        viewModelScope.launch {
+            val message = try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        if (uri == null) return@withContext cancelledMessage
+                        val config = store.readWarpExportDraft(filename)
+                            ?: return@withContext "Не удалось восстановить профиль для экспорта. Сгенерируйте его ещё раз."
+                        val stream = ctx.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
+                        stream.bufferedWriter(Charsets.UTF_8).use { it.write(config) }
+                        "Файл .conf сохранён."
+                    } finally {
+                        store.clearWarpExportDraft(filename)
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                notify("Не удалось записать файл .conf. Выберите другое место и повторите попытку.")
-            } finally {
-                _state.update { it.copy(exportingWarpProfile = false) }
+                "Не удалось записать файл .conf. Выберите другое место и повторите попытку."
             }
+            _state.update { it.copy(exportingWarpProfile = false, notice = message) }
         }
     }
 

@@ -49,8 +49,25 @@ class ConfigUtilsTest {
         assertEquals(buildConfig(registered, "", endpoint), wireGuard.config)
         assertEquals(buildConfig(registered, DEFAULT_TEMPLATE, endpoint), amnezia.config)
         assertEquals(registered, decodeWarpAccount(registered.encode()))
-        assertEquals("warp-wireguard.conf", wireGuard.format.filename)
-        assertEquals("warp-amneziawg.conf", amnezia.format.filename)
+    }
+
+    @Test
+    fun repeatedExportsSuggestDistinctWireGuardCompatibleNames() {
+        val validTunnelName = Regex("[a-zA-Z0-9_=+.-]{1,32}")
+        val names = WarpConfigFormat.entries.flatMap { format ->
+            List(5) { format.newFilename() }
+        }
+        assertEquals(names.size, names.toSet().size)
+        assertTrue(names.all { it.endsWith(".conf") && validTunnelName.matches(it.removeSuffix(".conf")) })
+    }
+
+    @Test
+    fun amneziaProfileRejectsNonObfuscationFieldsAndSections() {
+        for (invalid in listOf("PrivateKey = placeholder", "DNS = 192.0.2.1", "[Peer]", "PostUp = placeholder")) {
+            assertThrows(InvalidObfuscationTemplate::class.java) {
+                generateWarpProfile(account, WarpConfigFormat.AMNEZIA_WG, invalid, "")
+            }
+        }
     }
 
     @Test
@@ -68,7 +85,8 @@ class ConfigUtilsTest {
             Address = 1.2.3.4/32
             DNS = 1.1.1.1
             MTU = 1280
-            Jc = 4
+            IncludedApplications = com.example.app
+            Jc = 4 # accepted obfuscation field
             Jmin = 40
             S1 = 0
             I1 = <r 40>
