@@ -10,7 +10,7 @@ kotlin = "2.4.21"
 composeBom = "2026.09.00"
 amneziawg = "2.3.7"
 codeScanner = "16.1.0"
-orgJson = "20260814"
+orgJson = "20261213"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
